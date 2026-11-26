@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="DvdMenus.Core/DvdMenus.Core.csproj" />
+  <Project Path="DvdMenus.DevServer/DvdMenus.DevServer.csproj" />
+  <Project Path="Jellyfin.Plugin.DvdMenus/Jellyfin.Plugin.DvdMenus.csproj" />
+</Solution>

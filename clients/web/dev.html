@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DVD Menus dev player</title>
+<style>
+    body { font-family: system-ui, sans-serif; background: #101010; color: #eee; margin: 0; padding: 2em; }
+    main { max-width: 40em; margin: 0 auto; }
+    input { width: 100%; box-sizing: border-box; padding: .7em; font: inherit; margin: .5em 0 1em; }
+    button { padding: .7em 1.4em; font: inherit; cursor: pointer; }
+    code { background: #222; padding: .1em .3em; border-radius: 3px; }
+    #status { color: #f0b37e; min-height: 1.4em; }
+</style>
+</head>
+<body>
+<main>
+    <h1>DVD Menus dev player</h1>
+    <p>Served by <code>DvdMenus.DevServer</code>. Plays a DVD image or folder on the server without Jellyfin,
+       using the same protocol and the same player as the Jellyfin web client.</p>
+    <label for="path">Path on the server to an <code>.iso</code> or a folder containing <code>VIDEO_TS</code></label>
+    <input id="path" placeholder="/media/dvds/My Disc.iso" autocomplete="off">
+    <button id="open" type="button">Play</button>
+    <p id="status"></p>
+    <p>Keys: arrows and Enter for menus, <code>M</code> disc menu, <code>T</code> top menu,
+       Page Up/Down chapters, Space pause, Esc close.</p>
+</main>
+<script>window.DvdMenusStandalone = true;</script>
+<script src="dvdmenus.js"></script>
+<script>
+(function () {
+    var base = window.location.origin + window.location.pathname.replace(/\/web\/[^/]*$/, '');
+    var path = document.getElementById('path');
+    var status = document.getElementById('status');
+    path.value = new URLSearchParams(window.location.search).get('path') || localStorage.getItem('dvdm-path') || '';
+
+    fetch(base + '/Protocol').then(function (r) { return r.json(); }).then(function (info) {
+        status.textContent = info.available ? '' : info.reason;
+    });
+
+    document.getElementById('open').addEventListener('click', function () {
+        localStorage.setItem('dvdm-path', path.value);
+        new DvdMenus.DvdMenuPlayer({ baseUrl: base }).open({ path: path.value });
+    });
+})();
+</script>
+</body>
+</html>

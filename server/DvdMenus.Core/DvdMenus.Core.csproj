@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>DvdMenus.Core</RootNamespace>
+    <AssemblyName>DvdMenus.Core</AssemblyName>
+    <Version>0.1.0</Version>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <!-- The web client is embedded so every host (Jellyfin plugin, dev server) serves the same files. -->
+  <ItemGroup>
+    <EmbeddedResource Include="../../clients/web/dvdmenus.js" LogicalName="web/dvdmenus.js" />
+    <EmbeddedResource Include="../../clients/web/dev.html" LogicalName="web/dev.html" />
+    <EmbeddedResource Include="../../clients/web/vendor/hls.light.min.js" LogicalName="web/hls.light.min.js" />
+  </ItemGroup>
+
+</Project>

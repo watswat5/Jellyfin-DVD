@@ -1,0 +1,193 @@
+using System.Reflection;
+using System.Runtime.InteropServices;
+
+namespace DvdMenus.Core.Native;
+
+/// <summary>
+/// Raw P/Invoke bindings for libdvdnav (https://www.videolan.org/developers/libdvdnav.html).
+/// Only the calls the session pump needs are bound. All calls for one handle must come
+/// from one thread at a time; <see cref="Dvd.DvdVm"/> is the safe wrapper.
+/// </summary>
+internal static class LibDvdNav
+{
+    private const string Lib = "dvdnav";
+
+    public const int StatusOk = 1;
+    public const int BlockSize = 2048;
+
+    // dvdnav_events.h
+    public const int EventBlockOk = 0;
+    public const int EventNop = 1;
+    public const int EventStillFrame = 2;
+    public const int EventSpuStreamChange = 3;
+    public const int EventAudioStreamChange = 4;
+    public const int EventVtsChange = 5;
+    public const int EventCellChange = 6;
+    public const int EventNavPacket = 7;
+    public const int EventStop = 8;
+    public const int EventHighlight = 9;
+    public const int EventSpuClutChange = 10;
+    public const int EventHopChannel = 12;
+    public const int EventWait = 13;
+
+    // DVDMenuID_t
+    public const int MenuEscape = 0;
+    public const int MenuTitle = 2;
+    public const int MenuRoot = 3;
+    public const int MenuSubpicture = 4;
+    public const int MenuAudio = 5;
+    public const int MenuAngle = 6;
+    public const int MenuPart = 7;
+
+    private static readonly string[] Candidates =
+    [
+        "libdvdnav.so.4", "libdvdnav.so",          // Linux
+        "libdvdnav.4.dylib", "libdvdnav.dylib",    // macOS
+        "libdvdnav-4.dll", "dvdnav.dll", "libdvdnav.dll" // Windows
+    ];
+
+    static LibDvdNav()
+    {
+        NativeLibrary.SetDllImportResolver(typeof(LibDvdNav).Assembly, Resolve);
+    }
+
+    private static IntPtr Resolve(string name, Assembly assembly, DllImportSearchPath? path)
+    {
+        if (name != Lib)
+        {
+            return IntPtr.Zero;
+        }
+
+        foreach (var candidate in Candidates)
+        {
+            if (NativeLibrary.TryLoad(candidate, assembly, path, out var handle))
+            {
+                return handle;
+            }
+        }
+
+        return IntPtr.Zero; // fall through to the default probing, which raises DllNotFoundException
+    }
+
+    /// <summary>Returns null when the library loads, otherwise a human-readable reason.</summary>
+    public static string? ProbeAvailability()
+    {
+        foreach (var candidate in Candidates)
+        {
+            if (NativeLibrary.TryLoad(candidate, typeof(LibDvdNav).Assembly, null, out _))
+            {
+                return null;
+            }
+        }
+
+        return "libdvdnav was not found on the server. Install it (Debian/Ubuntu: apt install libdvdnav4) and restart.";
+    }
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_open(out IntPtr handle, [MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_close(IntPtr self);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr dvdnav_err_to_string(IntPtr self);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_set_readahead_flag(IntPtr self, int flag);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_set_PGC_positioning_flag(IntPtr self, int flag);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_get_next_block(IntPtr self, byte[] buffer, out int evt, out int len);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_still_skip(IntPtr self);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_wait_skip(IntPtr self);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_menu_call(IntPtr self, int menu);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_go_up(IntPtr self);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_prev_pg_search(IntPtr self);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_next_pg_search(IntPtr self);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_current_title_info(IntPtr self, out int title, out int part);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_get_position(IntPtr self, out uint pos, out uint len);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_sector_search(IntPtr self, long offset, int origin);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern long dvdnav_get_current_time(IntPtr self);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_get_current_highlight(IntPtr self, out int button);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr dvdnav_get_current_nav_pci(IntPtr self);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_button_activate(IntPtr self, IntPtr pci);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_upper_button_select(IntPtr self, IntPtr pci);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_lower_button_select(IntPtr self, IntPtr pci);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_left_button_select(IntPtr self, IntPtr pci);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_right_button_select(IntPtr self, IntPtr pci);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_button_select(IntPtr self, IntPtr pci, int button);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_button_select_and_activate(IntPtr self, IntPtr pci, int button);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_mouse_select(IntPtr self, IntPtr pci, int x, int y);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_mouse_activate(IntPtr self, IntPtr pci, int x, int y);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_menu_language_select(IntPtr self, [MarshalAs(UnmanagedType.LPUTF8Str)] string code);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_audio_language_select(IntPtr self, [MarshalAs(UnmanagedType.LPUTF8Str)] string code);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_spu_language_select(IntPtr self, [MarshalAs(UnmanagedType.LPUTF8Str)] string code);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern sbyte dvdnav_get_active_audio_stream(IntPtr self);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern sbyte dvdnav_is_domain_fp(IntPtr self);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern sbyte dvdnav_is_domain_vmgm(IntPtr self);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern sbyte dvdnav_is_domain_vtsm(IntPtr self);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern sbyte dvdnav_is_domain_vts(IntPtr self);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_get_video_resolution(IntPtr self, out uint width, out uint height);
+}

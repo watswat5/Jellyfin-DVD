@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""End-to-end check of the protocol, against the dev server or a real Jellyfin.
+
+Uses the disc from tools/make-test-dvd.sh and plays the part of a client: waits for the menu,
+moves the highlight, presses a button, skips a chapter, calls the menu back, and checks the
+HLS playlist and one segment along the way.
+
+Dev server (sessions are opened by path):
+    tools/e2e-test.py http://127.0.0.1:8097/DvdMenus /path/to/test-dvd.iso
+
+Jellyfin with the plugin (sessions are opened by library item, as a signed-in user):
+    JELLYFIN_TOKEN=... tools/e2e-test.py http://127.0.0.1:8096/DvdMenus item:<itemId>
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+base, disc = sys.argv[1].rstrip("/"), sys.argv[2]
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+token = os.environ.get("JELLYFIN_TOKEN")
+auth = {"Authorization": f'MediaBrowser Token="{token}"'} if token else {}
+
+
+def call(method, path, body=None, headers=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(f"{base}/{path}", data=data, method=method,
+                                 headers={"Content-Type": "application/json", **(headers or {})})
+    with opener.open(req, timeout=40) as res:
+        raw = res.read()
+        ctype = res.headers.get("Content-Type", "")
+    return json.loads(raw) if "json" in ctype and raw else raw
+
+
+def wait_for(session, what, predicate, timeout=25):
+    """Long-polls the state until predicate(state) holds."""
+    deadline = time.time() + timeout
+    state = call("GET", session["statePath"])
+    while not predicate(state):
+        if time.time() > deadline:
+            sys.exit(f"FAIL waiting for {what}; last state: {json.dumps(state)}")
+        state = call("GET", f"{session['statePath']}?since={state['seq']}&waitMs=3000")
+    print(f"ok   {what}  (seq {state['seq']}, cc {state['cc']}, flushCc {state['flushCc']})")
+    return state
+
+
+def send(session, **message):
+    call("POST", session["inputPath"], message)
+
+
+info = call("GET", "Protocol")
+assert info["protocol"] == 1 and info["available"], info
+
+if disc.startswith("item:"):
+    item_id = disc[5:]
+    try:
+        call("POST", "Sessions", {"itemId": item_id})
+        sys.exit("FAIL creating a session without signing in should be refused")
+    except urllib.error.HTTPError as e:
+        assert e.code == 401, e.code
+    support = call("GET", "Items/" + item_id, headers=auth)
+    assert support["playable"], support
+    print("ok   item is reported as playable; anonymous session creation is refused")
+    session = call("POST", "Sessions", {"itemId": item_id}, headers=auth)
+else:
+    session = call("POST", "Sessions", {"path": disc})
+print("session", session["sessionId"][:8])
+
+menu = wait_for(session, "menu still with two buttons",
+                lambda s: s["domain"] == "menu" and s["still"] and len(s["buttons"]) == 2)
+assert menu["highlighted"] == 1, menu
+first = menu["buttons"][0]
+assert abs(first["x"] - 110 / 720) < 0.01 and abs(first["y"] - 150 / 480) < 0.01, first
+assert abs(first["w"] - 500 / 720) < 0.01 and abs(first["h"] - 70 / 480) < 0.01, first
+
+playlist = call("GET", session["streamPath"]).decode()
+assert playlist.count("#EXTINF") >= 3, playlist
+menu_segments = playlist.count("#EXTINF")
+
+send(session, action="down")
+wait_for(session, "highlight moved to button 2", lambda s: s["highlighted"] == 2)
+
+send(session, action="pointer", x=0.5, y=185 / 480, activate=False)
+wait_for(session, "pointer selected button 1", lambda s: s["highlighted"] == 1)
+
+send(session, action="button", button=2, activate=True)
+title = wait_for(session, "button 2 started the title at chapter 2",
+                 lambda s: s["domain"] == "title" and s["chapter"] == 2 and not s["buttons"])
+assert title["flushCc"] > menu["cc"], "activation should ask clients to flush"
+assert title["cc"] >= title["flushCc"], title
+
+time.sleep(3)
+playlist = call("GET", session["streamPath"]).decode()
+assert "#EXT-X-DISCONTINUITY\n" in playlist, playlist
+assert playlist.count("#EXTINF") > menu_segments, playlist
+
+segment = [line for line in playlist.splitlines() if line.startswith("seg/")][-1]
+data = call("GET", session["streamPath"].rsplit("/", 1)[0] + "/" + segment)
+assert len(data) > 10_000, len(data)
+if shutil.which("ffprobe"):
+    with tempfile.NamedTemporaryFile(suffix=".ts") as f:
+        f.write(data)
+        f.flush()
+        probe = json.loads(subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_streams", "-of", "json", f.name]))
+    kinds = {s["codec_type"]: s for s in probe["streams"]}
+    assert kinds["video"]["codec_name"] == "h264" and kinds["audio"]["codec_name"] == "aac", probe
+    v = kinds["video"]
+    assert v["height"] == 480 and 850 <= v["width"] <= 854, (v["width"], v["height"])  # 16:9, square pixels
+    print(f"ok   segment {segment}: h264 {v['width']}x{v['height']} + aac")
+
+send(session, action="next")
+skipped = wait_for(session, "next chapter, with a flush",
+                   lambda s: s["chapter"] == 3 and s["flushCc"] > title["flushCc"])
+
+send(session, action="pause")
+wait_for(session, "paused", lambda s: s["paused"])
+send(session, action="play")
+wait_for(session, "resumed", lambda s: not s["paused"])
+
+time.sleep(3)  # let this stretch produce a segment, so the next jump gets a new cc
+send(session, action="menu", menu="root")  # the test disc has no root menu: exercises the fallback
+back = wait_for(session, "menu call returned to the menu, with a flush",
+                lambda s: s["domain"] == "menu" and len(s["buttons"]) == 2
+                and s["flushCc"] > skipped["flushCc"])
+
+send(session, action="button", button=1, activate=True)
+wait_for(session, "button 1 started the title at chapter 1",
+         lambda s: s["domain"] == "title" and s["chapter"] == 1)
+send(session, action="seek", fraction=0.9)
+wait_for(session, "seek to 90%", lambda s: s["domain"] == "title" and (s.get("position") or 0) > 0.85)
+wait_for(session, "title ended and the disc returned to its menu by itself",
+         lambda s: s["domain"] == "menu" and s["still"] and len(s["buttons"]) == 2, timeout=30)
+
+call("DELETE", "Sessions/" + session["sessionId"])
+try:
+    call("GET", session["statePath"])
+    sys.exit("FAIL session still exists after DELETE")
+except urllib.error.HTTPError as e:
+    assert e.code == 404
+print("ok   session closed\nALL PASSED")
