@@ -177,6 +177,16 @@ internal static class LibDvdNav
     public static extern sbyte dvdnav_get_active_audio_stream(IntPtr self);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern sbyte dvdnav_get_active_spu_stream(IntPtr self);
+
+    // Despite its name this takes a logical stream number and returns the physical one (or -1).
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern sbyte dvdnav_get_spu_logical_stream(IntPtr self, byte logical);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern ushort dvdnav_spu_stream_to_lang(IntPtr self, byte logical);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     public static extern sbyte dvdnav_is_domain_fp(IntPtr self);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

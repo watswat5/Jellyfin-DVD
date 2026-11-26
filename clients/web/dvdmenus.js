@@ -160,6 +160,8 @@
         barButton('Menu', 'Disc menu', function () { self.send({ action: 'menu', menu: 'root' }); });
         barButton('Top menu', 'Title menu', function () { self.send({ action: 'menu', menu: 'title' }); });
         bar.appendChild(el('div', 'dvdm-spacer'));
+        this.subtitleButton = barButton('CC', 'Subtitles', function () { self.cycleSubtitle(); });
+        this.subtitleButton.style.display = 'none';
         barButton('⏮', 'Previous chapter', function () { self.send({ action: 'prev' }); });
         this.pauseButton = barButton('⏸', 'Pause', function () { self.togglePause(); });
         barButton('⏭', 'Next chapter', function () { self.send({ action: 'next' }); });
@@ -377,6 +379,12 @@
             this.range.value = Math.round(state.position * 1000);
         }
         this.pauseButton.textContent = state.paused ? '▶' : '⏸';
+
+        // Subtitle button: only where the disc has tracks (titles), labelled with what is on.
+        var tracks = state.subtitles || [];
+        var current = tracks.filter(function (t) { return t.id === state.subtitle; })[0];
+        this.subtitleButton.style.display = tracks.length ? '' : 'none';
+        this.subtitleButton.textContent = 'CC ' + (current ? (current.lang || ('#' + current.id)).toUpperCase() : 'off');
         this.layout();
     };
 
@@ -417,6 +425,16 @@
         }).catch(function () {});
     };
 
+    /** Steps through: off, then each subtitle track of the title, then off again. */
+    DvdMenuPlayer.prototype.cycleSubtitle = function () {
+        var state = this.shown || this.state;
+        var tracks = (state && state.subtitles) || [];
+        if (!tracks.length) { return; }
+        var ids = [0].concat(tracks.map(function (t) { return t.id; }));
+        var next = ids[(ids.indexOf(state.subtitle) + 1) % ids.length];
+        this.send({ action: 'subtitle', stream: next });
+    };
+
     DvdMenuPlayer.prototype.togglePause = function () {
         var paused = this.state && this.state.paused;
         if (paused) {
@@ -444,6 +462,13 @@
             t: { action: 'menu', menu: 'title' },
             T: { action: 'menu', menu: 'title' }
         };
+
+        if (e.key === 's' || e.key === 'S' || e.key === 'Subtitle') {
+            this.cycleSubtitle();
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            return;
+        }
 
         var handled = true;
         var inMenu = this.shown && this.shown.buttons.length > 0;

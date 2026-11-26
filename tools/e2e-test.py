@@ -52,6 +52,34 @@ def send(session, **message):
     call("POST", session["inputPath"], message)
 
 
+def subtitle_bars(session, settle=5):
+    """Looks for the test disc's subtitle bars in the newest stretch of the stream.
+
+    Returns (english, french): whether each bar shows in any decoded frame. The bars are white
+    blocks at known places, on for 1.5 s of every 2 s, so a few seconds of video is enough.
+    """
+    time.sleep(settle)
+    playlist = call("GET", session["streamPath"]).decode()
+    newest = playlist.split("#EXT-X-DISCONTINUITY\n")[-1]
+    names = [line for line in newest.splitlines() if line.startswith("seg/")][-4:]
+    assert names, playlist
+    seen = [False, False]
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in names:
+            path = os.path.join(tmp, "s.ts")
+            with open(path, "wb") as f:
+                f.write(call("GET", session["streamPath"].rsplit("/", 1)[0] + "/" + name))
+            # Bars sit at x=100..300 and x=420..620 of the 720-wide disc frame, y=380..420;
+            # the stream is 852 wide. Average a patch well inside each bar, per frame.
+            for i, x in enumerate((140, 520)):
+                raw = subprocess.check_output(
+                    ["ffmpeg", "-v", "error", "-i", path, "-vf", f"crop=180:24:{x}:388,scale=1:1:flags=area",
+                     "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+                pixels = [raw[j:j + 3] for j in range(0, len(raw), 3)]
+                seen[i] = seen[i] or any(min(px) > 215 for px in pixels)
+    return tuple(seen)
+
+
 info = call("GET", "Protocol")
 assert info["protocol"] == 1 and info["available"], info
 
@@ -70,11 +98,11 @@ else:
     session = call("POST", "Sessions", {"path": disc})
 print("session", session["sessionId"][:8])
 
-menu = wait_for(session, "menu still with two buttons",
-                lambda s: s["domain"] == "menu" and s["still"] and len(s["buttons"]) == 2)
+menu = wait_for(session, "menu still with three buttons",
+                lambda s: s["domain"] == "menu" and s["still"] and len(s["buttons"]) == 3)
 assert menu["highlighted"] == 1, menu
 first = menu["buttons"][0]
-assert abs(first["x"] - 110 / 720) < 0.01 and abs(first["y"] - 150 / 480) < 0.01, first
+assert abs(first["x"] - 110 / 720) < 0.01 and abs(first["y"] - 90 / 480) < 0.01, first
 assert abs(first["w"] - 500 / 720) < 0.01 and abs(first["h"] - 70 / 480) < 0.01, first
 
 playlist = call("GET", session["streamPath"]).decode()
@@ -84,7 +112,7 @@ menu_segments = playlist.count("#EXTINF")
 send(session, action="down")
 wait_for(session, "highlight moved to button 2", lambda s: s["highlighted"] == 2)
 
-send(session, action="pointer", x=0.5, y=185 / 480, activate=False)
+send(session, action="pointer", x=0.5, y=125 / 480, activate=False)
 wait_for(session, "pointer selected button 1", lambda s: s["highlighted"] == 1)
 
 send(session, action="button", button=2, activate=True)
@@ -125,16 +153,54 @@ wait_for(session, "resumed", lambda s: not s["paused"])
 time.sleep(3)  # let this stretch produce a segment, so the next jump gets a new cc
 send(session, action="menu", menu="root")  # the test disc has no root menu: exercises the fallback
 back = wait_for(session, "menu call returned to the menu, with a flush",
-                lambda s: s["domain"] == "menu" and len(s["buttons"]) == 2
+                lambda s: s["domain"] == "menu" and len(s["buttons"]) == 3
                 and s["flushCc"] > skipped["flushCc"])
 
 send(session, action="button", button=1, activate=True)
-wait_for(session, "button 1 started the title at chapter 1",
-         lambda s: s["domain"] == "title" and s["chapter"] == 1)
+plain = wait_for(session, "button 1 started the title at chapter 1",
+                 lambda s: s["domain"] == "title" and s["chapter"] == 1)
+
+# Subtitles. The disc starts with them off and offers English and French.
+if shutil.which("ffmpeg"):
+    plain = wait_for(session, "the title lists two subtitle tracks, none shown",
+                     lambda s: [t.get("lang") for t in s.get("subtitles", [])] == ["en", "fr"]
+                     and s["subtitle"] == 0 and s["domain"] == "title")
+    assert subtitle_bars(session) == (False, False), "subtitles are off: no bar expected"
+    print("ok   no subtitle in the picture while off")
+
+    send(session, action="subtitle", stream=1)
+    on = wait_for(session, "viewer picked English, with a flush",
+                  lambda s: s["subtitle"] == 1 and s["flushCc"] > plain["flushCc"])
+    assert subtitle_bars(session) == (True, False), "English bar expected, French not"
+    print("ok   English subtitle is in the picture")
+
+    send(session, action="subtitle", stream=2)
+    wait_for(session, "viewer picked French", lambda s: s["subtitle"] == 2)
+    assert subtitle_bars(session) == (False, True), "French bar expected, English not"
+    print("ok   French subtitle is in the picture")
+
+    send(session, action="subtitle", stream=0)
+    wait_for(session, "viewer turned subtitles off", lambda s: s["subtitle"] == 0)
+    assert subtitle_bars(session) == (False, False), "no bar expected after turning off"
+    print("ok   subtitle gone again")
+
+    # The disc's own way: menu button 3 runs "subtitle = French on" and starts the title.
+    send(session, action="menu", menu="root")
+    wait_for(session, "back in the menu", lambda s: s["domain"] == "menu" and len(s["buttons"]) == 3)
+    send(session, action="button", button=3, activate=True)
+    wait_for(session, "menu button 3 turned French on through the disc itself",
+             lambda s: s["domain"] == "title" and s["subtitle"] == 2)
+    assert subtitle_bars(session) == (False, True), "French bar expected after the disc's own command"
+    print("ok   French subtitle is in the picture, chosen by the disc")
+
+    send(session, action="menu", menu="root")
+    wait_for(session, "back in the menu", lambda s: s["domain"] == "menu" and len(s["buttons"]) == 3)
+    send(session, action="button", button=1, activate=True)
+    wait_for(session, "button 1 again", lambda s: s["domain"] == "title" and s["chapter"] == 1)
 send(session, action="seek", fraction=0.7)  # chapter 3 starts about two thirds in
 wait_for(session, "seek landed in chapter 3", lambda s: s["domain"] == "title" and s["chapter"] == 3)
 wait_for(session, "title ended and the disc returned to its menu by itself",
-         lambda s: s["domain"] == "menu" and s["still"] and len(s["buttons"]) == 2, timeout=30)
+         lambda s: s["domain"] == "menu" and s["still"] and len(s["buttons"]) == 3, timeout=30)
 
 call("DELETE", "Sessions/" + session["sessionId"])
 try:

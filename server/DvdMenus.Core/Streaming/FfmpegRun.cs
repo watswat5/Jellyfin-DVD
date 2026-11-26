@@ -3,6 +3,25 @@ using Microsoft.Extensions.Logging;
 
 namespace DvdMenus.Core.Streaming;
 
+/// <summary>What one run encodes. Decided by the session when the run starts.</summary>
+public sealed record RunSettings
+{
+    /// <summary>The single audio track forwarded (see <see cref="Dvd.PsBlock"/>), if any.</summary>
+    public int? AudioKey { get; init; }
+
+    /// <summary>The single subpicture (subtitle) stream forwarded and burned in, if any.</summary>
+    public int? SubtitleKey { get; init; }
+
+    /// <summary>Show only subtitles the disc marks as forced (subtitles are "off").</summary>
+    public bool ForcedSubtitlesOnly { get; init; }
+
+    /// <summary>The disc's 16 subtitle colours as comma-separated RRGGBB, when known.</summary>
+    public string? Palette { get; init; }
+
+    /// <summary>The run is a single still frame.</summary>
+    public bool StillOnly { get; init; }
+}
+
 /// <summary>
 /// One ffmpeg process: DVD program stream in on stdin, HLS segments out on disk.
 /// A session uses many of these back to back, one per stretch of uniform content.
@@ -16,22 +35,28 @@ public sealed class FfmpegRun : IDisposable
     private readonly Queue<string> _lastErrors = new();
     private bool _stdinClosed;
 
-    private FfmpegRun(Process process, ILogger log, string prefix, int cc, int? audioKey)
+    private FfmpegRun(Process process, ILogger log, string prefix, int cc, RunSettings settings)
     {
         _process = process;
         _log = log;
         _stdin = process.StandardInput.BaseStream;
         Prefix = prefix;
         Cc = cc;
-        AudioKey = audioKey;
+        Settings = settings;
     }
 
     public string Prefix { get; }
 
     public int Cc { get; }
 
-    /// <summary>The single audio track forwarded to this run (see <see cref="Dvd.PsBlock"/>), if any.</summary>
-    public int? AudioKey { get; }
+    public RunSettings Settings { get; }
+
+    public int? AudioKey => Settings.AudioKey;
+
+    public int? SubtitleKey => Settings.SubtitleKey;
+
+    /// <summary>True when ffmpeg ended by itself with an error (not when we killed it).</summary>
+    public bool ExitedWithError { get; private set; }
 
     /// <summary>Milliseconds of content handed to ffmpeg so far, for pacing.</summary>
     public long ContentMs { get; set; }
@@ -48,8 +73,7 @@ public sealed class FfmpegRun : IDisposable
         string directory,
         string prefix,
         int cc,
-        int? audioKey,
-        bool stillOnly,
+        RunSettings settings,
         ILogger log)
     {
         var psi = new ProcessStartInfo
@@ -63,7 +87,7 @@ public sealed class FfmpegRun : IDisposable
             CreateNoWindow = true
         };
 
-        foreach (var arg in BuildArguments(prefix, audioKey.HasValue, stillOnly))
+        foreach (var arg in BuildArguments(prefix, settings))
         {
             psi.ArgumentList.Add(arg);
         }
@@ -71,7 +95,7 @@ public sealed class FfmpegRun : IDisposable
         var process = new Process { StartInfo = psi, EnableRaisingEvents = false };
         process.Start();
 
-        var run = new FfmpegRun(process, log, prefix, cc, audioKey);
+        var run = new FfmpegRun(process, log, prefix, cc, settings);
         process.ErrorDataReceived += run.OnStderr;
         process.BeginErrorReadLine();
         return run;
@@ -110,6 +134,13 @@ public sealed class FfmpegRun : IDisposable
         {
             _log.LogWarning("ffmpeg run {Prefix} did not finish in time; killing it", Prefix);
             Kill();
+            return;
+        }
+
+        if (_process.ExitCode != 0)
+        {
+            ExitedWithError = true;
+            _log.LogWarning("ffmpeg run {Prefix} exited with code {Code}: {Tail}", Prefix, _process.ExitCode, ErrorTail());
         }
     }
 
@@ -137,76 +168,78 @@ public sealed class FfmpegRun : IDisposable
         _process.Dispose();
     }
 
-    private static IEnumerable<string> BuildArguments(string prefix, bool hasAudio, bool stillOnly)
+    private static IEnumerable<string> BuildArguments(string prefix, RunSettings settings)
     {
-        string[] input =
-        [
+        bool hasAudio = settings.AudioKey.HasValue;
+        bool hasSubtitles = settings.SubtitleKey.HasValue;
+
+        var args = new List<string>
+        {
             "-hide_banner", "-loglevel", "warning",
             "-fflags", "+genpts+discardcorrupt",
-            "-probesize", "1500000", "-analyzeduration", "1500000",
-            "-f", "mpeg", "-i", "pipe:0"
-        ];
+            "-probesize", "1500000", "-analyzeduration", "1500000"
+        };
 
-        foreach (var a in input)
+        if (hasSubtitles)
         {
-            yield return a;
+            // Options for the DVD subtitle decoder: the disc's colours, and whether to show
+            // everything or only what the disc forces on screen.
+            if (settings.Palette is not null)
+            {
+                args.AddRange(["-palette", settings.Palette]);
+            }
+
+            args.AddRange(["-forced_subs_only", settings.ForcedSubtitlesOnly ? "1" : "0"]);
         }
+
+        args.AddRange(["-f", "mpeg", "-i", "pipe:0"]);
 
         if (!hasAudio)
         {
             // Every run carries an audio track, so players never see one appear or vanish.
-            yield return "-f";
-            yield return "lavfi";
-            yield return "-i";
-            yield return "anullsrc=r=48000:cl=stereo";
+            args.AddRange(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]);
         }
 
-        yield return "-map";
-        yield return "0:v:0";
-        yield return "-map";
-        yield return hasAudio ? "0:a:0" : "1:a:0";
-
-        // Deinterlace only flagged frames, then stretch anamorphic DVD pixels to square
-        // ones. Nothing is cropped or padded, so button rectangles stay proportional.
-        string filter = "yadif=mode=0:deint=1,scale=trunc(ih*dar/2)*2:ih,setsar=1";
-        if (stillOnly)
+        // Deinterlace only flagged frames, draw subtitles on the original frame (they are
+        // authored for it), then stretch anamorphic DVD pixels to square ones. Nothing is
+        // cropped or padded, so button rectangles stay proportional.
+        string filter = "[0:v:0]yadif=mode=0:deint=1[vd];";
+        filter += hasSubtitles ? "[vd][0:s:0]overlay=eof_action=pass[vo];" : "[vd]null[vo];";
+        filter += "[vo]scale=trunc(ih*dar/2)*2:ih,setsar=1";
+        if (settings.StillOnly)
         {
             // A still is a single frame; hold it long enough to make a playable segment.
             filter += ",tpad=stop_mode=clone:stop_duration=1";
         }
 
-        string[] output =
+        filter += "[v]";
+
+        args.AddRange(
         [
-            "-vf", filter,
+            "-filter_complex", filter,
+            "-map", "[v]",
+            "-map", hasAudio ? "0:a:0" : "1:a:0",
             "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
             "-crf", "20", "-pix_fmt", "yuv420p",
             "-force_key_frames", "expr:gte(t,n_forced*1)", "-sc_threshold", "0",
             "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-ar", "48000"
-        ];
-
-        foreach (var a in output)
-        {
-            yield return a;
-        }
+        ]);
 
         if (!hasAudio)
         {
-            yield return "-shortest";
+            args.Add("-shortest");
         }
 
-        string[] hls =
+        args.AddRange(
         [
             "-f", "hls", "-hls_time", "1", "-hls_list_size", "0",
             "-hls_segment_type", "mpegts",
             "-hls_flags", "independent_segments+temp_file",
             "-hls_segment_filename", prefix + "_%05d.ts",
             prefix + ".m3u8"
-        ];
+        ]);
 
-        foreach (var a in hls)
-        {
-            yield return a;
-        }
+        return args;
     }
 
     private void OnStderr(object sender, DataReceivedEventArgs e)
@@ -236,13 +269,15 @@ public sealed class FfmpegRun : IDisposable
         }
 
         Failed = true;
-        string tail;
+        _log.LogWarning("ffmpeg run {Prefix} stopped accepting data: {Tail}", Prefix, ErrorTail());
+    }
+
+    private string ErrorTail()
+    {
         lock (_lastErrors)
         {
-            tail = string.Join(" | ", _lastErrors);
+            return string.Join(" | ", _lastErrors);
         }
-
-        _log.LogWarning("ffmpeg run {Prefix} stopped accepting data: {Tail}", Prefix, tail);
     }
 
     private void CloseStdin()

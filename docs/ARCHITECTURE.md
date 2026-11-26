@@ -48,7 +48,8 @@ implementation; a native client replaces the player and the input handling and k
 | `Native/LibDvdNav` | P/Invoke bindings for libdvdnav. |
 | `Dvd/DvdVm` | Typed wrapper around one libdvdnav handle. |
 | `Dvd/NavPacket` | Reads button rectangles and timing out of the disc's navigation packs. |
-| `Dvd/PsBlock` | Tells video, audio and subpicture packs apart so one audio track can be picked. |
+| `Dvd/PsBlock` | Tells video, audio and subpicture packs apart so one of each can be picked. |
+| `Dvd/SubpicturePrimer` | Makes a subtitle stream visible to ffmpeg from the start of a run. |
 | `Dvd/DvdSession` | The pump: one thread per session driving the VM, ffmpeg and the published state. |
 | `Streaming/FfmpegRun` | One ffmpeg process: DVD program stream in, HLS segments out. |
 | `Streaming/HlsRegistry` | Stitches the segments of successive ffmpeg runs into one live playlist. |
@@ -61,8 +62,8 @@ implementation; a native client replaces the player and the input handling and k
 session, and viewer input is queued to it.
 
 - It asks libdvdnav for the next 2048-byte block or event.
-- Video blocks and the blocks of one audio track are written to ffmpeg's stdin. Navigation packs
-  are parsed for buttons and timing and then dropped; subpictures are dropped for now.
+- Video blocks, the blocks of one audio track and the blocks of at most one subpicture stream are
+  written to ffmpeg's stdin. Navigation packs are parsed for buttons and timing and then dropped.
 - It paces itself with the timing in the navigation packs, staying about 1.5 seconds ahead of
   real time, so a jump never has much stale video in front of it.
 - The stream is cut into **runs**, one ffmpeg process each. A run ends when the disc
@@ -75,6 +76,22 @@ session, and viewer input is queued to it.
 - Every run starts by buffering one unit of video (about half a second) to see which audio track
   is present, then starts ffmpeg with exactly one video and one audio stream. Runs without audio
   get silence, so players never see an audio track appear or disappear.
+
+### Subtitles
+
+DVD subtitles are small pictures ("subpictures") with their own 16-colour palette per programme.
+The pump forwards the one stream that should be visible, hands ffmpeg the palette libdvdnav
+announces, and ffmpeg overlays it on the original frame before scaling, so placement is exactly
+as authored. Whether everything shows or only "forced" subtitles follows the disc's setting, or
+the viewer's direct pick.
+
+Subtitles are sparse, and ffmpeg only overlays streams it saw while probing the start of its
+input. So each run that carries subtitles starts with a synthetic empty subpicture
+(`SubpicturePrimer`) that makes the stream exist from the first byte. If ffmpeg ever fails with
+subtitles on, the session carries on without them instead of losing the picture.
+
+The same path draws the base layer of menu subpictures. The recolouring of the selected button
+is still done by the client's highlight box (see the roadmap).
 
 libdvdnav reports some viewer-caused jumps as a "hop" and others only as a cell or title-set
 change, so the pump remembers that an input which can jump was just applied and treats the next

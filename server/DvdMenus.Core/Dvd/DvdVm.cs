@@ -69,6 +69,24 @@ public sealed class DvdVm : IDisposable
     /// <summary>Physical audio stream (0-7) the VM has selected, or -1.</summary>
     public int ActiveAudioStream => LibDvdNav.dvdnav_get_active_audio_stream(_handle);
 
+    /// <summary>
+    /// The subpicture (subtitle) stream the disc has selected: its physical number (0-31), and
+    /// whether the disc wants it hidden so that only "forced" subtitles show. Null when none.
+    /// </summary>
+    public (int Physical, bool ForcedOnly)? ActiveSubpicture
+    {
+        get
+        {
+            sbyte raw = LibDvdNav.dvdnav_get_active_spu_stream(_handle);
+            if (raw == -1)
+            {
+                return null;
+            }
+
+            return (raw & 0x1F, (raw & 0x80) != 0);
+        }
+    }
+
     public long CurrentTimeMs => Math.Max(0, LibDvdNav.dvdnav_get_current_time(_handle) / 90);
 
     /// <summary>Reads the next block or event into <paramref name="buffer"/> (2048 bytes).</summary>
@@ -89,6 +107,19 @@ public sealed class DvdVm : IDisposable
         }
 
         return (720, 480);
+    }
+
+    /// <summary>Physical stream carrying logical subtitle track <paramref name="logical"/>, or -1.</summary>
+    public int SubpicturePhysical(int logical)
+        => LibDvdNav.dvdnav_get_spu_logical_stream(_handle, (byte)logical);
+
+    /// <summary>Two-letter language of a logical subtitle track, or null when the disc does not say.</summary>
+    public string? SubpictureLanguage(int logical)
+    {
+        ushort code = LibDvdNav.dvdnav_spu_stream_to_lang(_handle, (byte)logical);
+        char a = (char)(code >> 8);
+        char b = (char)(code & 0xFF);
+        return char.IsAsciiLetter(a) && char.IsAsciiLetter(b) ? string.Concat(a, b).ToLowerInvariant() : null;
     }
 
     public void StillSkip() => LibDvdNav.dvdnav_still_skip(_handle);

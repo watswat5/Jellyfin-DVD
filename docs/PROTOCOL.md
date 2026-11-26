@@ -81,6 +81,8 @@ for a change and then returns the current state anyway. Loop on it.
     { "id": 2, "x": 0.1528, "y": 0.5625, "w": 0.6944, "h": 0.1458, "auto": false }
   ],
   "highlighted": 1,
+  "subtitles": [ { "id": 1, "lang": "en" }, { "id": 2, "lang": "fr" } ],
+  "subtitle": 0,
   "timeMs": 3600,
   "position": null,
   "ended": false,
@@ -97,6 +99,8 @@ for a change and then returns the current state anyway. Loop on it.
 | `still` | The disc is holding a still frame. |
 | `buttons` | Menu buttons as fractions of the video frame (0..1, origin top-left). Empty outside menus. |
 | `highlighted` | `id` of the selected button, 0 if none. |
+| `subtitles` | Subtitle tracks of the current title: `id` and, when the disc gives one, a two-letter `lang`. Empty in menus. |
+| `subtitle` | `id` of the track being shown, 0 when subtitles are off. |
 | `title`, `chapter` | Where the disc is. |
 | `timeMs` | Elapsed time in the current programme. Informational. |
 | `position` | 0..1 through the current title; null/absent in menus. |
@@ -119,6 +123,7 @@ Body `{ "action": "...", ... }`, answer 204. Input is applied in order.
 | `back` | | "Return" / go up one level. |
 | `next` `prev` | | Chapter skip. |
 | `seek` | `fraction` (0..1 of the title) | Jump within the current title. |
+| `subtitle` | `stream`: a track `id`, 0 for off, -1 for "whatever the disc chose" | Show that subtitle track in the current title. |
 | `skip` | | Leave a still frame early. |
 | `pause` `play` | | Stop and restart the disc. Pause the player as well. |
 
@@ -126,6 +131,17 @@ Unknown actions are ignored.
 
 ### `DELETE Sessions/{id}`
 Ends the session and removes its files. Call it when the viewer leaves.
+
+## Subtitles
+
+Subtitles are drawn into the video on the server, from the disc's own subpictures and colours, so
+a client has nothing to render and they cannot drift. Changing them re-encodes from the current
+spot: expect the same short jump as a chapter skip, announced through `flushCc`.
+
+The disc can switch subtitles itself (its language menu); `subtitle` in the state follows that.
+A `subtitle` input overrides the disc's choice until the viewer uses the disc's own menu again or
+the title changes to one without that track. Subtitles the disc marks as *forced* show even when
+`subtitle` is 0, as on a real player.
 
 ## Staying in step
 

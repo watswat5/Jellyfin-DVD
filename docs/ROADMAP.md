@@ -9,26 +9,35 @@ Ordered so that each step is useful by itself and nothing has to be redone for t
 - Disc button on item pages in the Jellyfin web client.
 - Test disc generator, protocol test, browser tests, dev server.
 
-## 0.2: make it comfortable
+## 0.2: subtitles and Docker (done)
+
+- Subtitles burned in from the disc's subpictures, following the disc's menu or the CC button.
+- One Docker image with everything included, and `install.sh`.
+
+## 0.3: Jellyfin's controls drive the disc
+
+The plan is in [CONTROLS-PLAN.md](CONTROLS-PLAN.md): chapter list, audio and subtitle pickers,
+exact seeking, resume and watched state, and remote control, by plugging into Jellyfin's own player.
+
+## 0.4: make it comfortable
 
 - [ ] Try the official Android and iOS apps on real devices; fix what touch and small screens need.
 - [ ] Try a range of commercial discs; collect and fix the oddities (multi-angle, seamless
       branching, discs that rely on player region or parental settings).
 - [ ] Settings page in the Jellyfin dashboard (languages, session limit, ffmpeg).
-- [ ] Report playback to Jellyfin: resume point, watched state, active-streams entry.
 - [ ] Publish a plugin repository manifest so the plugin installs from the Jellyfin catalogue UI.
 - [ ] CI builds for the plugin zip.
 
-## 0.3: the original look
+## 0.5: the original look
 
-- [ ] Decode the disc's subpictures on the server and send the real highlight artwork as an
-      overlay image per button state (`overlayPath` in the state, optional for clients).
+- [ ] Send the disc's real highlight artwork as an overlay image per button state
+      (`overlayPath` in the state, optional for clients). The menu's subpicture is already in
+      the picture; what is missing is recolouring the selected button the way the disc asks.
       Highlights stay instant because the client still does the compositing.
-- [ ] Subtitles in the feature, burned in from the same decoder, plus `audio` and `subtitle`
-      inputs for switching tracks without going through the disc's menu.
 - [ ] Use Jellyfin's hardware-acceleration settings for encoding.
+- [ ] 5.1 audio passthrough or multichannel AAC.
 
-## 0.4: Android TV
+## 0.6: Android TV
 
 - [ ] Fork `jellyfin-androidtv` and add DVD mode ([plan](../clients/androidtv/README.md)).
 - [ ] Sideloadable debug builds from CI.

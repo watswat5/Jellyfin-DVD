@@ -16,7 +16,7 @@ with sync_playwright() as p:
     pg.goto(url)
     pg.click("#open")
     t0 = time.time()
-    pg.wait_for_function("document.querySelectorAll('.dvdm-btn').length === 2", timeout=20000)
+    pg.wait_for_function("document.querySelectorAll('.dvdm-btn').length === 3", timeout=20000)
     print("buttons drawn after %.1fs" % (time.time() - t0))
     info = lambda: pg.evaluate("""() => { const v = document.querySelector('.dvdm-video');
         const on = [...document.querySelectorAll('.dvdm-btn')].map(b => b.classList.contains('dvdm-on'));
@@ -39,9 +39,17 @@ with sync_playwright() as p:
     a = info()["t"]; time.sleep(3); c = info()
     print("advancing:", a, "->", c["t"], c)
     pg.screenshot(path="/tmp/dvdmenus-title.png")
+    # Subtitles: the CC button appears in the title and cycles off -> EN -> FR.
+    cc = lambda: pg.evaluate("[...document.querySelectorAll('.dvdm-bar button')].filter(b => b.textContent.startsWith('CC')).map(b => [b.textContent, b.style.display])[0]")
+    print("cc button:", cc())
+    pg.keyboard.press("s")
+    pg.wait_for_function("[...document.querySelectorAll('.dvdm-bar button')].some(b => b.textContent === 'CC EN')", timeout=10000)
+    time.sleep(4)
+    pg.screenshot(path="/tmp/dvdmenus-title-subtitle.png")
+    print("cc after S:", cc(), info())
     t0 = time.time()
     pg.keyboard.press("m")
-    pg.wait_for_function("document.querySelectorAll('.dvdm-btn').length === 2 && document.querySelector('.dvdm-video').videoWidth < 800", timeout=20000)
+    pg.wait_for_function("document.querySelectorAll('.dvdm-btn').length === 3 && document.querySelector('.dvdm-video').videoWidth < 800", timeout=20000)
     print("back in menu after %.1fs:" % (time.time() - t0), info())
     # tap the first button with the mouse
     r = info()["rect"]

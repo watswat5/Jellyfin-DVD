@@ -27,7 +27,8 @@ play HLS and send HTTP requests can implement it:
 | Official Android / iOS phone apps | same script (those apps show the web client) | should work, not yet tried on a device |
 | Android TV | fork of the official app speaking the same protocol | [planned](clients/androidtv/README.md) |
 
-More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Plans: [docs/ROADMAP.md](docs/ROADMAP.md).
+More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Plans: [docs/ROADMAP.md](docs/ROADMAP.md)
+and [docs/CONTROLS-PLAN.md](docs/CONTROLS-PLAN.md).
 
 ## Quick start with Docker
 
@@ -105,6 +106,7 @@ plugin's XML configuration file for now; there is no settings page yet.
 | Disc menu / top menu | `M` / `T` | buttons in the top bar |
 | Chapters | Page Up / Page Down | buttons in the top bar |
 | Pause | Space | button in the top bar |
+| Subtitles (off, then each track) | `S` | CC button in the top bar |
 | Go up a level | Backspace | |
 | Close | Esc | ✕ |
 
@@ -119,6 +121,9 @@ Chrome:
   register to carry "start at chapter 2" from the menu into the title).
 - Titles in 4:3 and 16:9, with the stream switching size between menu and feature.
 - Chapter skip, seeking, pause, the Menu key, and discs returning to their menu at the end of a title.
+- Subtitles: drawn into the picture from the disc's own subtitle tracks and colours, switched
+  either through the disc's menu or with the CC button, and checked by finding them in the
+  decoded video.
 - Reacting quickly: after a button press the player skips what it had buffered and shows the new
   content in about a second.
 - Only signed-in users who can see an item can start it; idle sessions are closed and cleaned up.
@@ -127,7 +132,8 @@ Chrome:
 
 - **Highlights are drawn by the client** as a box around the selected button, not with the disc's
   own highlight artwork. Menus are fully usable but not pixel-identical yet.
-- **No subtitles** in the feature, and no audio/subtitle switching outside the disc's own menus.
+- **Subtitles are part of the picture.** They cannot be restyled or moved, and switching them
+  takes about a second. Audio can only be switched through the disc's own menu for now.
 - **Nothing is reported back to Jellyfin**: no resume point, no "watched" tick, no entry in the
   dashboard's active streams.
 - Video is always re-encoded on the CPU (H.264/AAC). DVD resolution makes that cheap, but it

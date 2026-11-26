@@ -52,6 +52,12 @@ public sealed class DvdSession : IDisposable
     private string? _error;
     private int _flushCc = -1;
     private int _currentCc;
+    private string? _palette;             // the disc's subtitle colours, as ffmpeg wants them
+    private int? _subtitleOverride;       // null: what the disc chose; 0: off; n: track id
+    private int? _lastDiscSubpicture;     // the disc's own choice when last looked at
+    private bool _subtitlesBroken;        // ffmpeg failed with subtitles on; carry on without
+    private IReadOnlyList<SubtitleTrack> _subtitleTracks = [];
+    private int _subtitleShown;
     private int _jumpArmedNavs;           // >0: an input that may jump was applied this many NAV packs ago at most
     private bool _awaitingNextRun = true; // true: published states describe the run that is about to start
     private IReadOnlyList<ButtonRect> _buttons = [];
@@ -247,6 +253,8 @@ public sealed class DvdSession : IDisposable
                             FlushForJump();
                         }
 
+                        ResolveSubtitle();
+
                         Publish();
                         break;
                     case LibDvdNav.EventHighlight:
@@ -256,12 +264,18 @@ public sealed class DvdSession : IDisposable
                     case LibDvdNav.EventAudioStreamChange:
                         OnAudioChange();
                         break;
+                    case LibDvdNav.EventSpuStreamChange:
+                        OnSubtitleSelectionChanged(byViewer: false);
+                        break;
+                    case LibDvdNav.EventSpuClutChange:
+                        OnPaletteChange();
+                        break;
                     case LibDvdNav.EventStop:
                         EndRun(kill: false, stillOnly: false);
                         _ended = true;
                         break;
                     default:
-                        break; // NOP, SPU stream / CLUT changes: nothing to do yet
+                        break; // NOP
                 }
             }
         }
@@ -294,9 +308,9 @@ public sealed class DvdSession : IDisposable
     private void OnBlock(int len)
     {
         var (kind, key) = PsBlock.Classify(_block.AsSpan(0, len));
-        if (kind != PsBlockKind.Video && kind != PsBlockKind.Audio)
+        if (kind != PsBlockKind.Video && kind != PsBlockKind.Audio && kind != PsBlockKind.Subpicture)
         {
-            return; // subpictures are not rendered yet (docs/ROADMAP.md)
+            return;
         }
 
         if (_run is null)
@@ -305,7 +319,9 @@ public sealed class DvdSession : IDisposable
             return;
         }
 
-        if (kind == PsBlockKind.Audio && key != _run.AudioKey)
+        // One audio track and at most one subtitle stream go to ffmpeg; the rest is dropped.
+        if ((kind == PsBlockKind.Audio && key != _run.AudioKey) ||
+            (kind == PsBlockKind.Subpicture && key != _run.SubtitleKey))
         {
             return;
         }
@@ -429,12 +445,41 @@ public sealed class DvdSession : IDisposable
     private void StartRun(bool stillOnly)
     {
         int? audioKey = ChooseAudio();
+        var (subtitleKey, forcedOnly) = ResolveSubtitle();
+
+        // ffmpeg must see the subtitle stream at the very start (see SubpicturePrimer).
+        byte[]? primer = null;
+        if (subtitleKey is int wanted)
+        {
+            foreach (var block in _pre)
+            {
+                if (PsBlock.Classify(block).Kind == PsBlockKind.Video && (primer = SubpicturePrimer.Build(block, wanted)) is not null)
+                {
+                    break;
+                }
+            }
+
+            if (primer is null)
+            {
+                subtitleKey = null;
+            }
+        }
+
+        var settings = new RunSettings
+        {
+            AudioKey = audioKey,
+            SubtitleKey = subtitleKey,
+            ForcedSubtitlesOnly = forcedOnly,
+            Palette = _palette,
+            StillOnly = stillOnly
+        };
+
         string prefix = $"r{_runCounter++:D4}";
         int cc = _hls.BeginRun(prefix);
 
         try
         {
-            _run = FfmpegRun.Start(_options.FfmpegPath, _directory, prefix, cc, audioKey, stillOnly, _log);
+            _run = FfmpegRun.Start(_options.FfmpegPath, _directory, prefix, cc, settings, _log);
         }
         catch (Exception ex)
         {
@@ -444,12 +489,19 @@ public sealed class DvdSession : IDisposable
 
         _currentCc = cc;
         _awaitingNextRun = false;
-        _log.LogDebug("DVD session {Id}: run {Prefix} cc={Cc} audio={Audio} still={Still}", Id, prefix, cc, audioKey, stillOnly);
+        _log.LogDebug(
+            "DVD session {Id}: run {Prefix} cc={Cc} audio={Audio} subtitle={Subtitle} forcedOnly={Forced} still={Still}",
+            Id, prefix, cc, audioKey, subtitleKey, forcedOnly, stillOnly);
+
+        if (primer is not null)
+        {
+            _run.Write(primer, primer.Length);
+        }
 
         foreach (var block in _pre)
         {
             var (kind, key) = PsBlock.Classify(block);
-            if (kind == PsBlockKind.Audio && key != audioKey)
+            if ((kind == PsBlockKind.Audio && key != audioKey) || (kind == PsBlockKind.Subpicture && key != subtitleKey))
             {
                 continue;
             }
@@ -491,6 +543,8 @@ public sealed class DvdSession : IDisposable
             _run.Finish();
         }
 
+        NoteSubtitleFailure(_run, failed || _run.ExitedWithError);
+
         _run.Dispose();
         _run = null;
         _hls.EndRun();
@@ -500,12 +554,157 @@ public sealed class DvdSession : IDisposable
     private void OnRunFailed()
     {
         _failures++;
+        if (_run is not null)
+        {
+            NoteSubtitleFailure(_run, failed: true);
+        }
+
         _run?.Dispose();
         _run = null;
         _hls.EndRun();
         if (_failures >= MaxConsecutiveFailures)
         {
             throw new InvalidOperationException("ffmpeg keeps failing on this disc; see the server log.");
+        }
+    }
+
+    /// <summary>Subtitles must never cost the viewer the picture: if a run with them fails, stop using them.</summary>
+    private void NoteSubtitleFailure(FfmpegRun run, bool failed)
+    {
+        if (failed && run.SubtitleKey is not null && !_subtitlesBroken)
+        {
+            _subtitlesBroken = true;
+            _log.LogWarning("DVD session {Id}: ffmpeg failed with subtitles on; continuing without subtitles", Id);
+        }
+    }
+
+    /// <summary>
+    /// Works out which subpicture stream belongs in the picture right now, and refreshes the
+    /// track list and "shown" id that are published to clients.
+    /// Menus always follow the disc: their subpictures are part of the menu's artwork.
+    /// In a title the disc's own choice applies unless the viewer picked something directly.
+    /// </summary>
+    private (int? Key, bool ForcedOnly) ResolveSubtitle()
+    {
+        _subtitleShown = 0;
+        _subtitleTracks = [];
+        if (_subtitlesBroken)
+        {
+            return (null, false);
+        }
+
+        var active = _vm.ActiveSubpicture;
+        if (_vm.Domain != DvdDomain.Title)
+        {
+            return active is null ? (null, false) : (0x20 + active.Value.Physical, false);
+        }
+
+        var tracks = new List<SubtitleTrack>();
+        var physicalOfTrack = new Dictionary<int, int>();
+        for (int logical = 0; logical < 32; logical++)
+        {
+            int p = _vm.SubpicturePhysical(logical);
+            if (p >= 0)
+            {
+                tracks.Add(new SubtitleTrack { Id = logical + 1, Lang = _vm.SubpictureLanguage(logical) });
+                physicalOfTrack[logical + 1] = p;
+            }
+        }
+
+        _subtitleTracks = tracks;
+        if (tracks.Count == 0)
+        {
+            return (null, false);
+        }
+
+        // If the disc's own choice moved (the viewer used the disc's subtitle menu), it wins
+        // over an earlier direct pick.
+        int disc = active is null ? -1 : active.Value.Physical | (active.Value.ForcedOnly ? 0x80 : 0);
+        if (_lastDiscSubpicture is int last && last != disc)
+        {
+            _subtitleOverride = null;
+        }
+
+        _lastDiscSubpicture = disc;
+
+        int? physical = active?.Physical;
+        bool forcedOnly = active?.ForcedOnly ?? true;
+        if (_subtitleOverride is int pick)
+        {
+            if (pick == 0)
+            {
+                forcedOnly = true;
+            }
+            else if (physicalOfTrack.TryGetValue(pick, out int p))
+            {
+                physical = p;
+                forcedOnly = false;
+            }
+            else
+            {
+                _subtitleOverride = null; // this title has no such track
+            }
+        }
+
+        if (physical is null)
+        {
+            return (null, false);
+        }
+
+        if (!forcedOnly)
+        {
+            _subtitleShown = physicalOfTrack.FirstOrDefault(kv => kv.Value == physical).Key;
+        }
+
+        return (0x20 + physical.Value, forcedOnly);
+    }
+
+    private void OnSubtitleSelectionChanged(bool byViewer)
+    {
+        var (key, forcedOnly) = ResolveSubtitle();
+        if (_run is not null && (_run.SubtitleKey != key || _run.Settings.ForcedSubtitlesOnly != forcedOnly))
+        {
+            // The picture has to be re-encoded with the new choice. If the viewer asked, do
+            // it now and skip what is buffered; if the disc did, let the current run play out.
+            if (byViewer)
+            {
+                FlushForJump();
+            }
+            else
+            {
+                EndRun(kill: false, stillOnly: false);
+            }
+        }
+
+        Publish();
+    }
+
+    /// <summary>The disc announced the 16 colours its subpictures use from here on.</summary>
+    private void OnPaletteChange()
+    {
+        var parts = new string[16];
+        for (int i = 0; i < 16; i++)
+        {
+            uint v = BitConverter.ToUInt32(_block, i * 4); // 0x00 Y Cr Cb
+            double y = ((v >> 16) & 0xFF) - 16;
+            double cr = ((v >> 8) & 0xFF) - 128;
+            double cb = (v & 0xFF) - 128;
+            int r = (int)Math.Clamp(Math.Round((1.164 * y) + (1.596 * cr)), 0, 255);
+            int g = (int)Math.Clamp(Math.Round((1.164 * y) - (0.813 * cr) - (0.391 * cb)), 0, 255);
+            int b = (int)Math.Clamp(Math.Round((1.164 * y) + (2.018 * cb)), 0, 255);
+            parts[i] = $"{r:x2}{g:x2}{b:x2}";
+        }
+
+        string palette = string.Join(',', parts);
+        if (palette == _palette)
+        {
+            return;
+        }
+
+        _palette = palette;
+        if (_run?.SubtitleKey is not null)
+        {
+            EndRun(kill: false, stillOnly: false); // the next run picks up the new colours
         }
     }
 
@@ -649,6 +848,14 @@ public sealed class DvdSession : IDisposable
                 }
 
                 break;
+            case "subtitle":
+                if (input.Stream is int stream)
+                {
+                    _subtitleOverride = stream < 0 ? null : stream;
+                    OnSubtitleSelectionChanged(byViewer: true);
+                }
+
+                break;
             case "skip":
                 if (_inStill)
                 {
@@ -731,7 +938,8 @@ public sealed class DvdSession : IDisposable
         // state describes content that has not been encoded yet.
         int cc = _awaitingNextRun ? _hls.NextCc : _currentCc;
         string buttonSig = string.Join(';', _buttons.Select(b => $"{b.Id}:{b.X}:{b.Y}:{b.W}:{b.H}"));
-        string signature = $"{cc}|{_flushCc}|{domain}|{_inStill}|{_paused}|{title}|{chapter}|{_highlighted}|{_ended}|{_error}|{buttonSig}";
+        string subtitleSig = string.Join(',', _subtitleTracks.Select(t => $"{t.Id}{t.Lang}"));
+        string signature = $"{cc}|{_flushCc}|{domain}|{_inStill}|{_paused}|{title}|{chapter}|{_highlighted}|{_ended}|{_error}|{buttonSig}|{_subtitleShown}|{subtitleSig}";
 
         lock (_stateLock)
         {
@@ -749,6 +957,8 @@ public sealed class DvdSession : IDisposable
                 Chapter = chapter,
                 Buttons = _buttons,
                 Highlighted = _highlighted,
+                Subtitles = _subtitleTracks,
+                Subtitle = _subtitleShown,
                 TimeMs = _vm.CurrentTimeMs,
                 Position = position,
                 Ended = _ended,

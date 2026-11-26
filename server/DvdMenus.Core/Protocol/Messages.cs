@@ -69,6 +69,17 @@ public sealed class ButtonRect
     public bool Auto { get; init; }
 }
 
+public sealed class SubtitleTrack
+{
+    /// <summary>1-based; pass it back in a "subtitle" input.</summary>
+    [JsonPropertyName("id")]
+    public int Id { get; init; }
+
+    /// <summary>ISO 639-1 code from the disc, when it has one.</summary>
+    [JsonPropertyName("lang")]
+    public string? Lang { get; init; }
+}
+
 public sealed class SessionState
 {
     /// <summary>Increases whenever anything a client should react to changes.</summary>
@@ -109,6 +120,14 @@ public sealed class SessionState
     [JsonPropertyName("highlighted")]
     public int Highlighted { get; init; }
 
+    /// <summary>Subtitle tracks of the current title. Empty in menus and on discs without any.</summary>
+    [JsonPropertyName("subtitles")]
+    public IReadOnlyList<SubtitleTrack> Subtitles { get; init; } = [];
+
+    /// <summary>Id of the subtitle track being shown, 0 when subtitles are off.</summary>
+    [JsonPropertyName("subtitle")]
+    public int Subtitle { get; init; }
+
     /// <summary>Elapsed time in the current programme chain. Informational.</summary>
     [JsonPropertyName("timeMs")]
     public long TimeMs { get; init; }
@@ -127,7 +146,8 @@ public sealed class SessionState
 public sealed class InputMessage
 {
     /// <summary>
-    /// up, down, left, right, ok, button, pointer, menu, back, next, prev, seek, pause, play, skip.
+    /// up, down, left, right, ok, button, pointer, menu, back, next, prev, seek, pause, play, skip,
+    /// subtitle.
     /// </summary>
     [JsonPropertyName("action")]
     public string Action { get; set; } = string.Empty;
@@ -150,6 +170,10 @@ public sealed class InputMessage
     /// <summary>For "menu": root (default), title, audio, subpicture, angle, chapter.</summary>
     [JsonPropertyName("menu")]
     public string? Menu { get; set; }
+
+    /// <summary>For "subtitle": a track id, 0 for off, -1 to go back to what the disc chose.</summary>
+    [JsonPropertyName("stream")]
+    public int? Stream { get; set; }
 
     /// <summary>For "seek": 0..1 through the current title.</summary>
     [JsonPropertyName("fraction")]

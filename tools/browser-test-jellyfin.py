@@ -46,7 +46,7 @@ with sync_playwright() as p:
     pg.screenshot(path="/tmp/dvdmenus-jf-details.png")
     print("button present on item page")
     pg.click(".itemDetailPage:not(.hide) .dvdmBtnPlayMenus")
-    pg.wait_for_function("document.querySelectorAll('.dvdm-btn').length === 2", timeout=25000)
+    pg.wait_for_function("document.querySelectorAll('.dvdm-btn').length === 3", timeout=25000)
     time.sleep(5)
     pg.keyboard.press("ArrowDown")
     pg.wait_for_function("document.querySelectorAll('.dvdm-btn')[1].classList.contains('dvdm-on')", timeout=5000)
