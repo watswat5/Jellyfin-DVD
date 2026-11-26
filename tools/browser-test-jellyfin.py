@@ -22,9 +22,15 @@ with sync_playwright() as p:
     pg.keyboard.press("Enter")
     pg.wait_for_function("window.ApiClient && ApiClient.accessToken && !!ApiClient.accessToken()", timeout=30000)
     print("logged in")
-    # What the JavaScript Injector plugin (or the manual loader line) does:
-    pg.evaluate("""() => { var s=document.createElement('script'); s.src=ApiClient.getUrl('DvdMenus/web/dvdmenus.js'); document.head.appendChild(s); }""")
-    pg.wait_for_function("!!window.DvdMenus", timeout=10000)
+    # In the Docker image the web client loads the script by itself. Elsewhere, do what the
+    # JavaScript Injector plugin (or the manual loader line) would do.
+    try:
+        pg.wait_for_function("!!window.DvdMenus", timeout=5000)
+        print("script was loaded by the web client itself")
+    except Exception:
+        pg.evaluate("""() => { var s=document.createElement('script'); s.src=ApiClient.getUrl('DvdMenus/web/dvdmenus.js'); document.head.appendChild(s); }""")
+        pg.wait_for_function("!!window.DvdMenus", timeout=10000)
+        print("script injected by the test")
     pg.wait_for_function("location.hash.indexOf('home') >= 0", timeout=20000)
     time.sleep(2)
     pg.evaluate("id => { location.hash = '#/details?id=' + id; }", item)

@@ -131,8 +131,8 @@ back = wait_for(session, "menu call returned to the menu, with a flush",
 send(session, action="button", button=1, activate=True)
 wait_for(session, "button 1 started the title at chapter 1",
          lambda s: s["domain"] == "title" and s["chapter"] == 1)
-send(session, action="seek", fraction=0.9)
-wait_for(session, "seek to 90%", lambda s: s["domain"] == "title" and (s.get("position") or 0) > 0.85)
+send(session, action="seek", fraction=0.7)  # chapter 3 starts about two thirds in
+wait_for(session, "seek landed in chapter 3", lambda s: s["domain"] == "title" and s["chapter"] == 3)
 wait_for(session, "title ended and the disc returned to its menu by itself",
          lambda s: s["domain"] == "menu" and s["still"] and len(s["buttons"]) == 2, timeout=30)
 

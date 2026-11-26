@@ -29,38 +29,72 @@ play HLS and send HTTP requests can implement it:
 
 More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Plans: [docs/ROADMAP.md](docs/ROADMAP.md).
 
-## Requirements
+## Quick start with Docker
+
+This sets up a complete Jellyfin with DVD menus from nothing. You need
+[Docker](https://docs.docker.com/engine/install/) and git.
+
+```sh
+git clone https://github.com/watswat5/Jellyfin-DVD.git
+cd Jellyfin-DVD
+./install.sh
+```
+
+The script asks which folder holds your films and DVD backups, builds the image, starts Jellyfin
+and checks that the plugin answers. Then:
+
+1. Open `http://<the machine's address>:8096` and finish Jellyfin's first-run setup.
+2. Add a Movies library and choose the folder `/media`.
+3. Open a DVD item and press the disc button next to Play.
+
+Without questions: `./install.sh --media /srv/media --port 8096`. Run it again after `git pull`
+to update. Settings and the library database live in `./data` and are kept.
+
+What the image contains ([docker/Dockerfile](docker/Dockerfile)):
+
+- the official `jellyfin/jellyfin` image, unchanged apart from the additions below;
+- libdvdnav, the DVD engine;
+- the plugin, built from this repository and copied into Jellyfin's data folder at every start;
+- one line added to the web client so it loads the DVD Menus script. No extra plugin is needed.
+
+### Already running Jellyfin in Docker?
+
+Build the image and use it wherever you use `jellyfin/jellyfin` now. Volumes, ports and
+hardware-acceleration options stay the same.
+
+```sh
+docker build -f docker/Dockerfile -t jellyfin-dvd-menus .
+```
+
+Pick the Jellyfin version with `--build-arg JELLYFIN_TAG=12.4` (12.4 or newer).
+
+## Manual install (no Docker)
+
+Requirements:
 
 - Jellyfin **12.4** or newer (the plugin targets .NET 10).
 - **libdvdnav** installed where the server runs. Debian/Ubuntu: `apt install libdvdnav4`.
-  In Docker this has to go into the container, for example with a small image of your own
-  (not tried yet):
 
-  ```dockerfile
-  FROM jellyfin/jellyfin:latest
-  RUN apt-get update && apt-get install -y --no-install-recommends libdvdnav4 && rm -rf /var/lib/apt/lists/*
-  ```
-
-- Images that are still CSS-encrypted also need libdvdcss, which this project does not ship; its
-  legal status depends on where you live. Backups that were decrypted when they were made need nothing.
-
-## Install
+Steps:
 
 1. Build and package: `tools/package-plugin.sh` (needs the .NET 10 SDK). It writes `dist/jellyfin-dvd-menus_<version>.zip`.
 2. Unzip into `<jellyfin data folder>/plugins/DvdMenus_<version>/` and restart Jellyfin.
-3. Add the script to the web client, one of:
-   - Install the [JavaScript Injector](https://github.com/n00bcodr/Jellyfin-JavaScript-Injector)
-     plugin. DVD Menus registers itself with it at startup; nothing else to do.
-   - Or add this line by hand through any other way you have of adding a script to the web client:
-
-     ```js
-     (function(){var s=document.createElement('script');s.src=ApiClient.getUrl('DvdMenus/web/dvdmenus.js');document.head.appendChild(s);})();
-     ```
-
+3. Make the web client load the script, one of:
+   - Run `docker/patch-web.sh <jellyfin-web folder>` (on Debian/Ubuntu packages that folder is
+     usually `/usr/share/jellyfin/web`). Repeat after each Jellyfin update.
+   - Or install the [JavaScript Injector](https://github.com/n00bcodr/Jellyfin-JavaScript-Injector)
+     plugin. DVD Menus registers itself with it at startup.
 4. Open a DVD item in your library and press the disc button next to Play.
 
-Settings (menu and audio language, maximum simultaneous sessions, an alternative ffmpeg) live in
-the plugin's XML configuration file for now; there is no settings page yet.
+## Encrypted discs
+
+Images that are still CSS-encrypted need libdvdcss, which this project does not ship; its legal
+status depends on where you live. Backups that were decrypted when they were made need nothing.
+
+## Settings
+
+Menu and audio language, maximum simultaneous sessions and an alternative ffmpeg live in the
+plugin's XML configuration file for now; there is no settings page yet.
 
 ### Controls
 
@@ -76,8 +110,9 @@ the plugin's XML configuration file for now; there is no settings page yet.
 
 ## What works today
 
-Checked automatically, against a test disc built by `tools/make-test-dvd.sh`, on the dev server and
-on a real Jellyfin 12.4 with the real web client in Chrome:
+Checked automatically, against a test disc built by `tools/make-test-dvd.sh`, on the dev server, on
+a real Jellyfin 12.4 and on the Docker image started by `install.sh`, with the real web client in
+Chrome:
 
 - First-play sequences, animated menus and menus that end in a still.
 - Button navigation by keys, by pointing and by tapping; button commands (the test disc uses a
@@ -127,6 +162,7 @@ clients/web                       Web player + Jellyfin web client integration (
 clients/androidtv                 Plan for the Android TV fork.
 docs                              Architecture, protocol, roadmap.
 tools                             Test disc, tests, packaging.
+docker, compose.yaml, install.sh  Ready-to-run Jellyfin with everything included.
 ```
 
 ## Licence

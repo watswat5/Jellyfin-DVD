@@ -1,0 +1,19 @@
+# Jellyfin with DVD menus. Easiest start: ./install.sh
+# By hand: copy .env.example to .env, set MEDIA_DIR, then: docker compose up -d --build
+
+services:
+  jellyfin:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        JELLYFIN_TAG: ${JELLYFIN_TAG:-12.4}
+    image: jellyfin-dvd-menus:local
+    container_name: jellyfin-dvd-menus
+    restart: unless-stopped
+    ports:
+      - "${JELLYFIN_PORT:-8096}:8096"
+    volumes:
+      - ${CONFIG_DIR:-./data/config}:/config
+      - ${CACHE_DIR:-./data/cache}:/cache
+      - ${MEDIA_DIR:?Set MEDIA_DIR in .env to the folder that holds your films and DVD images}:/media:ro

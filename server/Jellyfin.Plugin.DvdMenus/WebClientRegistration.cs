@@ -44,8 +44,8 @@ public sealed class WebClientRegistration : IHostedService
                 }
 
                 _log.LogInformation(
-                    "JavaScript Injector plugin not found. To show the DVD menu button in the web client, " +
-                    "install it or add the loader script by hand (see the DVD Menus README).");
+                    "JavaScript Injector plugin not found. That is fine if the web client already loads the " +
+                    "DVD Menus script (the project's Docker image does); otherwise see the DVD Menus README.");
             },
             cancellationToken);
 
