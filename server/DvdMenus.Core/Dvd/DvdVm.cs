@@ -115,11 +115,78 @@ public sealed class DvdVm : IDisposable
 
     /// <summary>Two-letter language of a logical subtitle track, or null when the disc does not say.</summary>
     public string? SubpictureLanguage(int logical)
+        => LanguageCode(LibDvdNav.dvdnav_spu_stream_to_lang(_handle, (byte)logical));
+
+    private static string? LanguageCode(ushort code)
     {
-        ushort code = LibDvdNav.dvdnav_spu_stream_to_lang(_handle, (byte)logical);
         char a = (char)(code >> 8);
         char b = (char)(code & 0xFF);
         return char.IsAsciiLetter(a) && char.IsAsciiLetter(b) ? string.Concat(a, b).ToLowerInvariant() : null;
+    }
+
+    /// <summary>Physical stream carrying logical audio track <paramref name="logical"/> (0-7), or -1.</summary>
+    public int AudioPhysical(int logical)
+        => LibDvdNav.dvdnav_get_audio_logical_stream(_handle, (byte)logical);
+
+    public string? AudioLanguage(int logical)
+        => LanguageCode(LibDvdNav.dvdnav_audio_stream_to_lang(_handle, (byte)logical));
+
+    /// <summary>"ac3", "mpeg", "lpcm", "dts", "sdds" or null.</summary>
+    public string? AudioFormat(int logical)
+        => LibDvdNav.dvdnav_audio_stream_format(_handle, (byte)logical) switch
+        {
+            0 => "ac3",
+            2 or 3 => "mpeg",
+            4 => "lpcm",
+            6 => "dts",
+            7 => "sdds",
+            _ => null
+        };
+
+    public int AudioChannels(int logical)
+    {
+        int channels = LibDvdNav.dvdnav_audio_stream_channels(_handle, (byte)logical);
+        return channels is > 0 and <= 8 ? channels : 0;
+    }
+
+    /// <summary>
+    /// Length of a title and where each of its chapters starts, in milliseconds.
+    /// Null when the disc does not describe the title.
+    /// </summary>
+    public (long DurationMs, long[] ChapterStartsMs)? DescribeTitle(int title)
+    {
+        uint count = LibDvdNav.dvdnav_describe_title_chapters(_handle, title, out IntPtr times, out ulong duration);
+        if (count == 0 || times == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        try
+        {
+            // libdvdnav reports the time at which each chapter ends; the last one is the
+            // title's length. Chapter 1 starts at zero, chapter n+1 where chapter n ends.
+            var starts = new long[count];
+            for (int i = 1; i < count; i++)
+            {
+                starts[i] = Marshal.ReadInt64(times, (i - 1) * 8) / 90;
+            }
+
+            return ((long)(duration / 90), starts);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(times); // free() on the platforms libdvdnav is used on here
+        }
+    }
+
+    public bool PlayChapter(int title, int chapter) => Ok(LibDvdNav.dvdnav_part_play(_handle, title, chapter));
+
+    /// <summary>Jumps to a time within the current title, as closely as the disc's tables allow.</summary>
+    public bool SeekTime(long timeMs)
+    {
+        ulong ticks = (ulong)Math.Max(0, timeMs) * 90;
+        return Ok(LibDvdNav.dvdnav_jump_to_sector_by_time(_handle, ticks, 0))
+            || Ok(LibDvdNav.dvdnav_time_search(_handle, ticks));
     }
 
     public void StillSkip() => LibDvdNav.dvdnav_still_skip(_handle);

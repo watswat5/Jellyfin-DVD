@@ -22,8 +22,10 @@
     <input id="path" placeholder="/media/dvds/My Disc.iso" autocomplete="off">
     <button id="open" type="button">Play</button>
     <p id="status"></p>
-    <p>Keys: arrows and Enter for menus, <code>M</code> disc menu, <code>T</code> top menu,
-       Page Up/Down chapters, Space pause, Esc close.</p>
+    <p>Keys in a disc menu: arrows and Enter. In the film: Space pause, Left/Right step, Up/Down volume,
+       Page Up/Down chapters, <code>C</code> scenes, <code>A</code> audio, <code>S</code> subtitles,
+       <code>F</code> full screen, <code>M</code> mute. Any time: <code>D</code> disc menu, <code>T</code> top menu,
+       Esc close.</p>
 </main>
 <script>window.DvdMenusStandalone = true;</script>
 <script src="dvdmenus.js"></script>
@@ -40,7 +42,8 @@
 
     document.getElementById('open').addEventListener('click', function () {
         localStorage.setItem('dvdm-path', path.value);
-        new DvdMenus.DvdMenuPlayer({ baseUrl: base }).open({ path: path.value });
+        window.dvdPlayer = new DvdMenus.DvdMenuPlayer({ baseUrl: base });
+        window.dvdPlayer.open({ path: path.value });
     });
 })();
 </script>

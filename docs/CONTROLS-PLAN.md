@@ -1,7 +1,6 @@
 # Plan: Jellyfin's controls drive the disc
 
-Status: **plan, not built.** Subtitles (0.2) already follow this direction; this document covers
-the rest.
+Status: **steps 1 and 2 are built and tested; steps 3 and 4 are still plans.**
 
 ## Goal
 
@@ -10,24 +9,24 @@ the DVD thing: the seek bar, chapter list and chapter buttons, the audio and sub
 pause, the keyboard shortcuts, resume and "watched", and controlling playback from another
 device. The disc's own menus stay available at any time.
 
-Today the disc plays in a separate full-screen player with its own small control bar. It has
-chapter skip, a rough seek bar, pause, a subtitle button and menu keys, and nothing is reported
-back to Jellyfin.
+Today the disc plays in a separate full-screen player. Since step 2 that player has the same
+controls and keys as Jellyfin's (table below), but it is still our player: nothing is reported
+back to Jellyfin, and Jellyfin's remote control does not reach it. That is step 3.
 
 ## What each Jellyfin control becomes
 
-| Jellyfin control | DVD meaning | Server call | State today |
+| Jellyfin control | DVD meaning | Server call | In our player |
 | --- | --- | --- | --- |
 | Play / pause | Pause the disc | `pause` / `play` | works |
-| Seek bar | Jump within the current title, by time | new `seek` with `timeMs` | by fraction only |
+| Seek bar, step back / forward | Jump within the current title, by time | `seek` with `timeMs` | works |
 | Next / previous chapter | Next / previous programme | `next` / `prev` | works |
-| Chapter list ("Scenes") | Play chapter N of the current title | new `chapter` | missing |
-| Chapter marks on the seek bar | Chapter start times of the current title | new `chapters` in the state | missing |
-| Subtitle picker | Choose a subpicture track or off | `subtitle` | works (CC button) |
-| Audio picker | Choose an audio track | new `audio` | disc menu only |
-| Time and duration display | Position and length of the current title | new `durationMs`; `timeMs` exists | partly |
-| Arrow keys / d-pad, OK, Back | In a menu: move, select, go up. In the film: Jellyfin's usual seek steps | `up` `down` `left` `right` `ok` `back` | works in our player |
-| "Menu" (added to the player) | The remote's Menu and Top Menu keys | `menu` | works in our player |
+| Chapter list ("Scenes") | Play chapter N of the current title | `chapter` | works |
+| Chapter marks on the seek bar | Chapter start times of the current title | `chapters` in the state | works |
+| Subtitle picker | Choose a subpicture track or off | `subtitle` | works |
+| Audio picker | Choose an audio track | `audio` | works |
+| Time and duration display | Position and length of the current title | `ccTimeMs`, `durationMs` | works |
+| Arrow keys / d-pad, OK, Back | In a menu: move, select, go up. In the film: Jellyfin's usual seek steps and volume | `up` `down` `left` `right` `ok` `back` | works |
+| "Menu" (added to the player) | The remote's Menu and Top Menu keys | `menu` | works |
 | Stop / closing the player | End the session | `DELETE` | works |
 | Resume, watched tick, "now playing" | Position in the main title | Jellyfin's playback reporting | missing |
 | Remote control from another device | The same commands, arriving through Jellyfin | via Jellyfin's player | missing |
@@ -38,7 +37,7 @@ move the highlight instead. The state's `domain` already tells clients which mod
 
 ## Steps
 
-### 1. Server: give clients what the controls need
+### 1. Server: give clients what the controls need (done)
 
 All additive to protocol version 1; clients that ignore the new fields keep working.
 
@@ -58,7 +57,10 @@ All additive to protocol version 1; clients that ignore the new fields keep work
 - Tests: extend `tools/e2e-test.py`. The test disc already has three chapters; it needs a second
   audio track with a different tone, so a test can tell which one is playing.
 
-### 2. Our own player: parity with Jellyfin's player
+### 2. Our own player: parity with Jellyfin's player (done)
+
+One addition came out of building it: the state's `ccTimeMs`, which lets a client show the exact
+time on screen instead of estimating it from the server's reading position.
 
 Small, self-contained, and it gives the Android TV client a complete reference.
 

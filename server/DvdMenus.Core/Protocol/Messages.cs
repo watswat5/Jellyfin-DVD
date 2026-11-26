@@ -80,6 +80,33 @@ public sealed class SubtitleTrack
     public string? Lang { get; init; }
 }
 
+public sealed class AudioTrack
+{
+    /// <summary>1-based; pass it back in an "audio" input.</summary>
+    [JsonPropertyName("id")]
+    public int Id { get; init; }
+
+    [JsonPropertyName("lang")]
+    public string? Lang { get; init; }
+
+    /// <summary>"ac3", "mpeg", "lpcm", "dts" or "sdds", as stored on the disc.</summary>
+    [JsonPropertyName("format")]
+    public string? Format { get; init; }
+
+    /// <summary>Channels on the disc (the stream itself is stereo for now). 0 when unknown.</summary>
+    [JsonPropertyName("channels")]
+    public int Channels { get; init; }
+}
+
+public sealed class Chapter
+{
+    [JsonPropertyName("number")]
+    public int Number { get; init; }
+
+    [JsonPropertyName("startMs")]
+    public long StartMs { get; init; }
+}
+
 public sealed class SessionState
 {
     /// <summary>Increases whenever anything a client should react to changes.</summary>
@@ -128,7 +155,30 @@ public sealed class SessionState
     [JsonPropertyName("subtitle")]
     public int Subtitle { get; init; }
 
-    /// <summary>Elapsed time in the current programme chain. Informational.</summary>
+    /// <summary>Audio tracks of the current title. Empty in menus.</summary>
+    [JsonPropertyName("audioTracks")]
+    public IReadOnlyList<AudioTrack> AudioTracks { get; init; } = [];
+
+    /// <summary>Id of the audio track being played, 0 when unknown or silent.</summary>
+    [JsonPropertyName("audio")]
+    public int Audio { get; init; }
+
+    /// <summary>Chapters of the current title with their start times. Empty in menus.</summary>
+    [JsonPropertyName("chapters")]
+    public IReadOnlyList<Chapter> Chapters { get; init; } = [];
+
+    /// <summary>Length of the current title, or null in menus.</summary>
+    [JsonPropertyName("durationMs")]
+    public long? DurationMs { get; init; }
+
+    /// <summary>
+    /// Title time of the first frame of stretch <see cref="Cc"/>. With the player's position
+    /// inside that stretch this gives the exact time on screen. Null in menus and until known.
+    /// </summary>
+    [JsonPropertyName("ccTimeMs")]
+    public long? CcTimeMs { get; init; }
+
+    /// <summary>Where the disc is reading in the current title; a couple of seconds ahead of the screen.</summary>
     [JsonPropertyName("timeMs")]
     public long TimeMs { get; init; }
 
@@ -147,7 +197,7 @@ public sealed class InputMessage
 {
     /// <summary>
     /// up, down, left, right, ok, button, pointer, menu, back, next, prev, seek, pause, play, skip,
-    /// subtitle.
+    /// subtitle, audio, chapter.
     /// </summary>
     [JsonPropertyName("action")]
     public string Action { get; set; } = string.Empty;
@@ -171,7 +221,18 @@ public sealed class InputMessage
     [JsonPropertyName("menu")]
     public string? Menu { get; set; }
 
-    /// <summary>For "subtitle": a track id, 0 for off, -1 to go back to what the disc chose.</summary>
+    /// <summary>For "seek": milliseconds into the current title. Preferred over "fraction".</summary>
+    [JsonPropertyName("timeMs")]
+    public long? TimeMs { get; set; }
+
+    /// <summary>For "chapter": the chapter number of the current title to play.</summary>
+    [JsonPropertyName("number")]
+    public int? Number { get; set; }
+
+    /// <summary>
+    /// For "subtitle": a track id, 0 for off, -1 to go back to what the disc chose.
+    /// For "audio": a track id, or -1 to go back to what the disc chose.
+    /// </summary>
     [JsonPropertyName("stream")]
     public int? Stream { get; set; }
 

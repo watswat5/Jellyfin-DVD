@@ -56,6 +56,14 @@ public sealed class DvdSession : IDisposable
     private int? _subtitleOverride;       // null: what the disc chose; 0: off; n: track id
     private int? _lastDiscSubpicture;     // the disc's own choice when last looked at
     private bool _subtitlesBroken;        // ffmpeg failed with subtitles on; carry on without
+    private int? _audioOverride;          // null: what the disc chose; n: track id
+    private int? _lastDiscAudio;          // the disc's own choice when last looked at
+    private IReadOnlyList<AudioTrack> _audioTracks = [];
+    private int _audioShown;
+    private long? _ccTimeMs;              // title time where the current (or coming) run starts
+    private int _describedTitle = -1;     // title the two fields below describe
+    private IReadOnlyList<Chapter> _chapters = [];
+    private long? _durationMs;
     private IReadOnlyList<SubtitleTrack> _subtitleTracks = [];
     private int _subtitleShown;
     private int _jumpArmedNavs;           // >0: an input that may jump was applied this many NAV packs ago at most
@@ -241,6 +249,7 @@ public sealed class DvdSession : IDisposable
                         {
                             EndRun(kill: false, stillOnly: false);
                             _awaitingNextRun = true;
+                            _ccTimeMs = null;
                         }
 
                         _resolution = _vm.VideoResolution();
@@ -254,6 +263,7 @@ public sealed class DvdSession : IDisposable
                         }
 
                         ResolveSubtitle();
+                        ResolveAudio();
 
                         Publish();
                         break;
@@ -356,6 +366,11 @@ public sealed class DvdSession : IDisposable
         if (_run is null)
         {
             // Buffer one whole VOBU before starting ffmpeg, so we know which audio it has.
+            if (_preNavs == 0)
+            {
+                _ccTimeMs = _vm.CurrentTimeMs; // the first frame of the coming run
+            }
+
             _preNavs++;
             if (_preNavs >= 2)
             {
@@ -408,6 +423,7 @@ public sealed class DvdSession : IDisposable
     {
         EndRun(kill: true, stillOnly: false);
         _awaitingNextRun = true;
+        _ccTimeMs = null;
         _flushCc = _hls.NextCc;
         _buttons = [];
         _highlighted = 0;
@@ -430,16 +446,106 @@ public sealed class DvdSession : IDisposable
         return true;
     }
 
-    private void OnAudioChange()
+    private void OnAudioChange() => OnAudioSelectionChanged(byViewer: false);
+
+    /// <summary>
+    /// Works out which physical audio stream (0-7) should be heard right now and refreshes the
+    /// published track list. Same rules as subtitles: the disc decides, unless the viewer
+    /// picked a track directly and has not used the disc's own audio menu since.
+    /// </summary>
+    private int ResolveAudio()
     {
-        if (_run?.AudioKey is int key)
+        _audioTracks = [];
+        int active = _vm.ActiveAudioStream;
+        if (_vm.Domain != DvdDomain.Title)
         {
-            int active = _vm.ActiveAudioStream;
-            if (active >= 0 && (key & 0x07) != active)
+            return active;
+        }
+
+        var tracks = new List<AudioTrack>();
+        var physicalOfTrack = new Dictionary<int, int>();
+        for (int logical = 0; logical < 8; logical++)
+        {
+            int p = _vm.AudioPhysical(logical);
+            if (p >= 0)
+            {
+                tracks.Add(new AudioTrack
+                {
+                    Id = logical + 1,
+                    Lang = _vm.AudioLanguage(logical),
+                    Format = _vm.AudioFormat(logical),
+                    Channels = _vm.AudioChannels(logical)
+                });
+                physicalOfTrack[logical + 1] = p;
+            }
+        }
+
+        _audioTracks = tracks;
+
+        if (_lastDiscAudio is int last && last != active)
+        {
+            _audioOverride = null; // the viewer used the disc's audio menu: the disc wins again
+        }
+
+        _lastDiscAudio = active;
+
+        int wanted = active;
+        if (_audioOverride is int pick)
+        {
+            if (physicalOfTrack.TryGetValue(pick, out int p))
+            {
+                wanted = p;
+            }
+            else
+            {
+                _audioOverride = null; // this title has no such track
+            }
+        }
+
+        // What is actually being encoded wins for display; before a run starts, what is wanted.
+        int heard = _run?.AudioKey is int key ? key & 0x07 : wanted;
+        _audioShown = physicalOfTrack.FirstOrDefault(kv => kv.Value == heard).Key;
+        return wanted;
+    }
+
+    private void OnAudioSelectionChanged(bool byViewer)
+    {
+        int wanted = ResolveAudio();
+        if (_run?.AudioKey is int key && wanted >= 0 && (key & 0x07) != wanted)
+        {
+            if (byViewer)
+            {
+                FlushForJump();
+            }
+            else
             {
                 EndRun(kill: false, stillOnly: false);
             }
+
+            ResolveAudio();
         }
+
+        Publish();
+    }
+
+    /// <summary>Chapter times and length of the title being played; looked up once per title.</summary>
+    private void DescribeCurrentTitle(int title)
+    {
+        if (title == _describedTitle)
+        {
+            return;
+        }
+
+        _describedTitle = title;
+        _chapters = [];
+        _durationMs = null;
+        if (title <= 0 || _vm.DescribeTitle(title) is not { } info)
+        {
+            return;
+        }
+
+        _durationMs = info.DurationMs;
+        _chapters = info.ChapterStartsMs.Select((start, i) => new Chapter { Number = i + 1, StartMs = start }).ToList();
     }
 
     private void StartRun(bool stillOnly)
@@ -489,6 +595,7 @@ public sealed class DvdSession : IDisposable
 
         _currentCc = cc;
         _awaitingNextRun = false;
+        ResolveAudio(); // now that the run exists, "audio" in the state reflects what it carries
         _log.LogDebug(
             "DVD session {Id}: run {Prefix} cc={Cc} audio={Audio} subtitle={Subtitle} forcedOnly={Forced} still={Still}",
             Id, prefix, cc, audioKey, subtitleKey, forcedOnly, stillOnly);
@@ -527,6 +634,10 @@ public sealed class DvdSession : IDisposable
         _pre.Clear();
         _preNavs = 0;
         _lastVobuMs = 0;
+        if (kill)
+        {
+            _ccTimeMs = null; // the next stretch starts somewhere else
+        }
 
         if (_run is null)
         {
@@ -725,10 +836,10 @@ public sealed class DvdSession : IDisposable
             return null;
         }
 
-        int active = _vm.ActiveAudioStream;
+        int wanted = ResolveAudio();
         foreach (int key in present)
         {
-            if (active >= 0 && (key & 0x07) == active)
+            if (wanted >= 0 && (key & 0x07) == wanted)
             {
                 return key;
             }
@@ -785,7 +896,7 @@ public sealed class DvdSession : IDisposable
     private void Apply(InputMessage input)
     {
         string action = input.Action.ToLowerInvariant();
-        bool mayJump = action is "ok" or "menu" or "back" or "next" or "prev" or "seek" or "skip"
+        bool mayJump = action is "ok" or "menu" or "back" or "next" or "prev" or "seek" or "skip" or "chapter"
             || (action is "button" && (input.Activate ?? true))
             || (action is "pointer" && (input.Activate ?? false));
         if (mayJump)
@@ -842,9 +953,28 @@ public sealed class DvdSession : IDisposable
             case "next": _vm.NextChapter(); break;
             case "prev": _vm.PreviousChapter(); break;
             case "seek":
-                if (input.Fraction is double f)
+                if (input.TimeMs is long ms)
+                {
+                    _vm.SeekTime(ms);
+                }
+                else if (input.Fraction is double f)
                 {
                     _vm.SeekFraction(f);
+                }
+
+                break;
+            case "chapter":
+                if (input.Number is int number && number > 0)
+                {
+                    _vm.PlayChapter(_vm.TitleInfo().Title, number);
+                }
+
+                break;
+            case "audio":
+                if (input.Stream is int audio)
+                {
+                    _audioOverride = audio <= 0 ? null : audio;
+                    OnAudioSelectionChanged(byViewer: true);
                 }
 
                 break;
@@ -928,10 +1058,12 @@ public sealed class DvdSession : IDisposable
 
         var (title, chapter) = _vm.TitleInfo();
         double? position = null;
-        if (domain == "title")
+        bool inTitle = domain == "title";
+        if (inTitle)
         {
             var (pos, len) = _vm.Position();
             position = len > 0 ? Math.Round((double)pos / len, 4) : null;
+            DescribeCurrentTitle(title);
         }
 
         // A still keeps showing the run that just ended; after a jump or a title-set change the
@@ -939,7 +1071,9 @@ public sealed class DvdSession : IDisposable
         int cc = _awaitingNextRun ? _hls.NextCc : _currentCc;
         string buttonSig = string.Join(';', _buttons.Select(b => $"{b.Id}:{b.X}:{b.Y}:{b.W}:{b.H}"));
         string subtitleSig = string.Join(',', _subtitleTracks.Select(t => $"{t.Id}{t.Lang}"));
-        string signature = $"{cc}|{_flushCc}|{domain}|{_inStill}|{_paused}|{title}|{chapter}|{_highlighted}|{_ended}|{_error}|{buttonSig}|{_subtitleShown}|{subtitleSig}";
+        string audioSig = string.Join(',', _audioTracks.Select(t => $"{t.Id}{t.Lang}"));
+        string signature = $"{cc}|{_flushCc}|{domain}|{_inStill}|{_paused}|{title}|{chapter}|{_highlighted}|{_ended}|{_error}|{buttonSig}"
+            + $"|{_subtitleShown}|{subtitleSig}|{_audioShown}|{audioSig}|{(inTitle ? _describedTitle : 0)}|{(inTitle ? _ccTimeMs : null)}";
 
         lock (_stateLock)
         {
@@ -957,8 +1091,13 @@ public sealed class DvdSession : IDisposable
                 Chapter = chapter,
                 Buttons = _buttons,
                 Highlighted = _highlighted,
-                Subtitles = _subtitleTracks,
-                Subtitle = _subtitleShown,
+                Subtitles = inTitle ? _subtitleTracks : [],
+                Subtitle = inTitle ? _subtitleShown : 0,
+                AudioTracks = inTitle ? _audioTracks : [],
+                Audio = inTitle ? _audioShown : 0,
+                Chapters = inTitle ? _chapters : [],
+                DurationMs = inTitle ? _durationMs : null,
+                CcTimeMs = inTitle ? _ccTimeMs : null,
                 TimeMs = _vm.CurrentTimeMs,
                 Position = position,
                 Ended = _ended,

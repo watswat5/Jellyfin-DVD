@@ -14,10 +14,15 @@ Ordered so that each step is useful by itself and nothing has to be redone for t
 - Subtitles burned in from the disc's subpictures, following the disc's menu or the CC button.
 - One Docker image with everything included, and `install.sh`.
 
-## 0.3: Jellyfin's controls drive the disc
+## 0.3: the player's controls (done)
 
-The plan is in [CONTROLS-PLAN.md](CONTROLS-PLAN.md): chapter list, audio and subtitle pickers,
-exact seeking, resume and watched state, and remote control, by plugging into Jellyfin's own player.
+- Chapter list, audio and subtitle lists, seek bar with chapter marks and an exact clock, seeking
+  by time, and the keyboard shortcuts of Jellyfin's web player.
+
+## Next: Jellyfin's own player drives the disc
+
+Step 3 of [CONTROLS-PLAN.md](CONTROLS-PLAN.md): register as a player inside Jellyfin's web
+client, which brings its on-screen controls, resume and watched state, and remote control.
 
 ## 0.4: make it comfortable
 

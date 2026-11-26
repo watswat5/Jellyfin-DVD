@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Builds a small, copyright-free DVD-Video image for testing:
 #   - a top menu with three buttons that ends in an infinite still:
-#       1 play, 2 play from chapter 2, 3 play with French subtitles
-#   - one 16:9 title of 30 seconds with three chapters and two subtitle tracks, which returns
-#     to the menu. Subtitles are white bars (English bottom left, French bottom right), on for
+#       1 play, 2 play from chapter 2, 3 play with French audio and subtitles
+#   - one 16:9 title of 30 seconds with three chapters, two audio tracks (English: a 440 Hz
+#     tone, French: 880 Hz) and two subtitle tracks, which returns to the menu. Subtitles are white bars (English bottom left, French bottom right), on for
 #     1.5 s out of every 2 s, so tests can find them in the picture without reading text.
 # Needs: ffmpeg, dvdauthor (for dvdauthor + spumux), genisoimage.
 # Usage: tools/make-test-dvd.sh [output.iso]
@@ -19,10 +19,12 @@ box1="x=110:y=90:w=500:h=70"
 box2="x=110:y=200:w=500:h=70"
 box3="x=110:y=310:w=500:h=70"
 
-# Feature: test pattern with a running clock and a tone.
+# Feature: test pattern with a running clock and two audio tracks told apart by pitch.
 ffmpeg -loglevel error -y \
   -f lavfi -i "testsrc2=size=720x480:rate=30000/1001:duration=30" \
   -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=30" \
+  -f lavfi -i "sine=frequency=880:sample_rate=48000:duration=30" \
+  -map 0:v -map 1:a -map 2:a \
   -target ntsc-dvd -aspect 16:9 feature_plain.mpg
 
 # Two subtitle tracks, multiplexed in as DVD subpictures.
@@ -78,9 +80,9 @@ cat > dvd.xml <<XML
     <menus>
       <video format="ntsc" aspect="4:3"/>
       <pgc entry="title" pause="inf">
-        <button>g0=0; subtitle=0; jump title 1;</button>
-        <button>g0=2; subtitle=0; jump title 1;</button>
-        <button>g0=0; subtitle=65; jump title 1;</button>
+        <button>g0=0; subtitle=0; audio=0; jump title 1;</button>
+        <button>g0=2; subtitle=0; audio=0; jump title 1;</button>
+        <button>g0=0; subtitle=65; audio=1; jump title 1;</button>
         <vob file="menu.mpg"/>
       </pgc>
     </menus>
@@ -88,6 +90,8 @@ cat > dvd.xml <<XML
   <titleset>
     <titles>
       <video format="ntsc" aspect="16:9" widescreen="nopanscan"/>
+      <audio lang="en"/>
+      <audio lang="fr"/>
       <subpicture lang="en"/>
       <subpicture lang="fr"/>
       <pgc>

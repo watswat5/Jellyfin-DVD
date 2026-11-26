@@ -1,6 +1,9 @@
 /*
  * DVD Menus web client.
  *
+ * Reference client for docs/PROTOCOL.md. The control mapping it implements (which Jellyfin
+ * control means what on a disc) is laid out in docs/CONTROLS-PLAN.md.
+ *
  * Two layers in one file:
  *   1. DvdMenuPlayer: a self-contained player that speaks the protocol in docs/PROTOCOL.md.
  *      It knows nothing about Jellyfin. clients/web/dev.html uses it directly.
@@ -40,32 +43,72 @@
         });
     }
 
+    /** 83000 -> "1:23", 3723000 -> "1:02:03". */
+    function formatTime(ms) {
+        var total = Math.max(0, Math.floor(ms / 1000));
+        var h = Math.floor(total / 3600);
+        var m = Math.floor((total % 3600) / 60);
+        var sec = total % 60;
+        var two = function (n) { return (n < 10 ? '0' : '') + n; };
+        return h ? (h + ':' + two(m) + ':' + two(sec)) : (m + ':' + two(sec));
+    }
+
+    /** "fr" -> "French" in the viewer's own language, where the browser can do that. */
+    function languageName(code, fallback) {
+        if (!code) { return fallback; }
+        try {
+            var name = new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }).of(code);
+            if (name && name !== code) { return name.charAt(0).toUpperCase() + name.slice(1); }
+        } catch (e) { /* older browsers */ }
+        return code.toUpperCase();
+    }
+
     function injectStyles() {
         if (document.getElementById('dvdmenus-style')) { return; }
         var style = el('style');
         style.id = 'dvdmenus-style';
         style.textContent = [
             '.dvdm-root{position:fixed;inset:0;z-index:100000;background:#000;color:#fff;font-family:inherit;',
-            'user-select:none;-webkit-user-select:none;touch-action:manipulation;outline:none}',
+            'user-select:none;-webkit-user-select:none;touch-action:manipulation;outline:none;',
+            '-webkit-tap-highlight-color:transparent}',
             '.dvdm-video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}',
             '.dvdm-layer{position:absolute;pointer-events:none}',
             '.dvdm-btn{position:absolute;box-sizing:border-box;border:2px solid transparent;border-radius:4px;',
             'pointer-events:auto;cursor:pointer;background:transparent;padding:0;margin:0}',
             '.dvdm-btn.dvdm-on{border-color:#fff;box-shadow:0 0 0 2px rgba(0,164,220,.95),0 0 14px rgba(0,164,220,.8);',
             'background:rgba(0,164,220,.14)}',
-            '.dvdm-bar{position:absolute;left:0;right:0;top:0;display:flex;gap:.4em;align-items:center;',
-            'padding:.6em .8em;padding-top:calc(.6em + env(safe-area-inset-top));',
-            'background:linear-gradient(rgba(0,0,0,.75),rgba(0,0,0,0));transition:opacity .25s}',
-            '.dvdm-bar.dvdm-hidden{opacity:0;pointer-events:none}',
-            '.dvdm-bar button{font:inherit;color:#fff;background:rgba(255,255,255,.14);border:0;border-radius:1.4em;',
-            'padding:.55em 1em;min-width:2.8em;cursor:pointer}',
-            '.dvdm-bar button:active{background:rgba(255,255,255,.3)}',
+            '.dvdm-bar,.dvdm-bottom{position:absolute;left:0;right:0;transition:opacity .25s}',
+            '.dvdm-bar{top:0;display:flex;gap:.4em;align-items:center;padding:.6em .8em;',
+            'padding-top:calc(.6em + env(safe-area-inset-top));',
+            'background:linear-gradient(rgba(0,0,0,.75),rgba(0,0,0,0))}',
+            '.dvdm-bottom{bottom:0;padding:1.6em .8em .7em;padding-bottom:calc(.7em + env(safe-area-inset-bottom));',
+            'background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.8))}',
+            '.dvdm-hidden{opacity:0;pointer-events:none}',
+            '.dvdm-root button.dvdm-c{font:inherit;color:#fff;background:rgba(255,255,255,.14);border:0;',
+            'border-radius:1.4em;padding:.55em 1em;min-width:2.8em;cursor:pointer;white-space:nowrap}',
+            '.dvdm-root button.dvdm-c:active{background:rgba(255,255,255,.3)}',
+            '.dvdm-root button.dvdm-c:focus-visible{outline:2px solid #00a4dc;outline-offset:2px}',
             '.dvdm-spacer{flex:1}',
-            '.dvdm-seek{position:absolute;left:1em;right:1em;bottom:calc(1em + env(safe-area-inset-bottom));',
-            'height:1.6em;transition:opacity .25s}',
-            '.dvdm-seek.dvdm-hidden{opacity:0;pointer-events:none}',
-            '.dvdm-seek input{width:100%}',
-            '.dvdm-msg{position:absolute;left:0;right:0;bottom:22%;text-align:center;padding:0 1em;',
+            '.dvdm-seekrow{display:flex;align-items:center;gap:.7em;margin-bottom:.6em}',
+            '.dvdm-time{font-variant-numeric:tabular-nums;font-size:.9em;min-width:3.2em;text-align:center;',
+            'text-shadow:0 1px 2px #000}',
+            '.dvdm-track{position:relative;flex:1;height:1.8em;display:flex;align-items:center}',
+            '.dvdm-track input{width:100%;margin:0;accent-color:#00a4dc}',
+            '.dvdm-marks{position:absolute;left:.5em;right:.5em;top:0;bottom:0;pointer-events:none}',
+            '.dvdm-mark{position:absolute;top:25%;bottom:25%;width:2px;margin-left:-1px;background:rgba(255,255,255,.75)}',
+            '.dvdm-buttons{display:flex;flex-wrap:wrap;gap:.4em;align-items:center}',
+            '.dvdm-list{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);box-sizing:border-box;',
+            'width:min(24em,calc(100% - 2em));max-height:calc(100% - 4em);overflow-y:auto;',
+            'background:rgba(24,24,24,.96);border-radius:.8em;padding:.6em;box-shadow:0 .4em 2em rgba(0,0,0,.6)}',
+            '.dvdm-list.dvdm-hidden{display:none}',
+            '.dvdm-list h2{font-size:1em;font-weight:600;margin:.3em .6em .6em;opacity:.8}',
+            '.dvdm-item{display:flex;width:100%;gap:1em;justify-content:space-between;align-items:center;',
+            'font:inherit;color:#fff;background:transparent;border:0;border-radius:.5em;padding:.75em .8em;',
+            'text-align:left;cursor:pointer}',
+            '.dvdm-item:hover,.dvdm-item:focus{background:rgba(255,255,255,.12);outline:none}',
+            '.dvdm-item[aria-checked=true]{color:#00a4dc;font-weight:600}',
+            '.dvdm-item span:last-child{opacity:.7;font-variant-numeric:tabular-nums}',
+            '.dvdm-msg{position:absolute;left:0;right:0;bottom:30%;text-align:center;padding:0 1em;',
             'text-shadow:0 1px 3px #000;pointer-events:none}'
         ].join('');
         document.head.appendChild(style);
@@ -92,6 +135,11 @@
         this.hls = null;
         this.hideTimer = 0;
         this.applyTimer = 0;
+        this.stateAt = 0;         // when the last state arrived, for running the clock between states
+        this.pendingSeek = null;  // where the viewer asked to go, shown until the disc gets there
+        this.ccTime = {};         // cc -> title time of its first frame (from the server)
+        this.ccStart = {};        // cc -> player time of its first frame (from hls.js)
+        this.listOpen = false;
         this._onKey = this.onKey.bind(this);
         this._onResize = this.layout.bind(this);
     }
@@ -147,41 +195,85 @@
         this.msg = el('div', 'dvdm-msg');
         root.appendChild(this.msg);
 
-        var bar = this.bar = el('div', 'dvdm-bar');
-        function barButton(label, title, handler) {
-            var b = el('button', null, label);
+        function button(parent, label, title, handler) {
+            var b = el('button', 'dvdm-c', label);
             b.type = 'button';
             b.title = title;
-            b.addEventListener('click', function (e) { e.stopPropagation(); handler(); self.showBar(); });
-            bar.appendChild(b);
+            b.setAttribute('aria-label', title);
+            b.addEventListener('click', function (e) {
+                e.stopPropagation();
+                root.focus(); // keys go back to the player, not to this button
+                handler();
+                self.showBar();
+            });
+            parent.appendChild(b);
             return b;
         }
-        barButton('✕', 'Close', function () { self.close(); });
-        barButton('Menu', 'Disc menu', function () { self.send({ action: 'menu', menu: 'root' }); });
-        barButton('Top menu', 'Title menu', function () { self.send({ action: 'menu', menu: 'title' }); });
-        bar.appendChild(el('div', 'dvdm-spacer'));
-        this.subtitleButton = barButton('CC', 'Subtitles', function () { self.cycleSubtitle(); });
-        this.subtitleButton.style.display = 'none';
-        barButton('⏮', 'Previous chapter', function () { self.send({ action: 'prev' }); });
-        this.pauseButton = barButton('⏸', 'Pause', function () { self.togglePause(); });
-        barButton('⏭', 'Next chapter', function () { self.send({ action: 'next' }); });
+
+        // Top bar: the disc itself.
+        var bar = this.bar = el('div', 'dvdm-bar');
+        button(bar, '✕', 'Close (Esc)', function () { self.close(); });
+        button(bar, 'Menu', 'Disc menu (D)', function () { self.send({ action: 'menu', menu: 'root' }); });
+        button(bar, 'Top menu', 'Top menu (T)', function () { self.send({ action: 'menu', menu: 'title' }); });
         root.appendChild(bar);
 
-        var seek = this.seek = el('div', 'dvdm-seek dvdm-hidden');
+        // Bottom bar: the film. Shown only while a title plays; menus have nothing to seek.
+        var bottom = this.bottom = el('div', 'dvdm-bottom dvdm-hidden');
+        var seekRow = el('div', 'dvdm-seekrow');
+        this.elapsed = el('span', 'dvdm-time', '0:00');
+        var track = el('div', 'dvdm-track');
+        this.marks = el('div', 'dvdm-marks');
         var range = this.range = el('input');
         range.type = 'range';
         range.min = 0;
         range.max = 1000;
+        range.step = 1000;
+        range.setAttribute('aria-label', 'Position');
+        range.addEventListener('input', function () {
+            self.dragging = true;
+            self.elapsed.textContent = formatTime(Number(range.value));
+            self.showBar();
+        });
         range.addEventListener('change', function () {
-            self.send({ action: 'seek', fraction: range.value / 1000 });
+            self.dragging = false;
+            root.focus();
+            self.seekTo(Number(range.value));
         });
         range.addEventListener('click', function (e) { e.stopPropagation(); });
-        seek.appendChild(range);
-        root.appendChild(seek);
+        track.appendChild(this.marks);
+        track.appendChild(range);
+        this.total = el('span', 'dvdm-time', '0:00');
+        seekRow.appendChild(this.elapsed);
+        seekRow.appendChild(track);
+        seekRow.appendChild(this.total);
+        bottom.appendChild(seekRow);
+
+        var buttons = el('div', 'dvdm-buttons');
+        button(buttons, '⏮', 'Previous chapter (Page Down)', function () { self.send({ action: 'prev' }); });
+        this.pauseButton = button(buttons, '⏸', 'Pause (Space)', function () { self.togglePause(); });
+        button(buttons, '⏭', 'Next chapter (Page Up)', function () { self.send({ action: 'next' }); });
+        buttons.appendChild(el('div', 'dvdm-spacer'));
+        this.chapterButton = button(buttons, 'Scenes', 'Chapters (C)', function () { self.openChapters(); });
+        this.audioButton = button(buttons, 'Audio', 'Audio track (A)', function () { self.openAudio(); });
+        this.subtitleButton = button(buttons, 'CC', 'Subtitles (S)', function () { self.openSubtitles(); });
+        button(buttons, '⛶', 'Full screen (F)', function () { self.toggleFullscreen(); });
+        bottom.appendChild(buttons);
+        bottom.addEventListener('click', function (e) { e.stopPropagation(); self.showBar(); });
+        root.appendChild(bottom);
+
+        // One list panel, reused for chapters, audio and subtitles.
+        this.list = el('div', 'dvdm-list dvdm-hidden');
+        this.list.setAttribute('role', 'menu');
+        this.list.addEventListener('click', function (e) { e.stopPropagation(); });
+        root.appendChild(this.list);
 
         // A tap on the picture (outside a button) shows the controls; in a menu it also lets
         // libdvdnav hit-test the point, which covers discs whose button boxes are odd.
         root.addEventListener('click', function (e) {
+            if (self.listOpen) {
+                self.closeList();
+                return;
+            }
             self.showBar();
             var p = self.pointToFrame(e.clientX, e.clientY);
             if (p && self.shown && self.shown.buttons.length) {
@@ -194,6 +286,7 @@
         video.addEventListener('resize', this._onResize);
         window.addEventListener('resize', this._onResize);
         window.addEventListener('keydown', this._onKey, true);
+        this.clock = setInterval(function () { self.tick(); }, 500);
 
         document.body.appendChild(root);
         root.focus();
@@ -239,6 +332,11 @@
             });
 
             hls.on(Hls.Events.FRAG_BUFFERED, function (_e, data) {
+                var cc = data.frag.cc;
+                if (self.ccStart[cc] === undefined || data.frag.start < self.ccStart[cc]) {
+                    self.ccStart[cc] = data.frag.start;
+                }
+
                 // The viewer pressed something: skip the stale tail and land on the new content.
                 var state = self.state;
                 if (state && state.flushCc > self.handledFlush && data.frag.cc >= state.flushCc) {
@@ -273,7 +371,7 @@
         var self = this;
         if (this.closed || !this.session) { return; }
         var since = this.state ? this.state.seq : -1;
-        fetch(this.url(this.session.statePath) + '?since=' + since + '&waitMs=20000')
+        fetch(this.url(this.session.statePath) + '?since=' + since + '&waitMs=5000')
             .then(function (res) {
                 if (res.status === 404) { throw new Error('gone'); }
                 if (!res.ok) { throw new Error('HTTP ' + res.status); }
@@ -297,6 +395,8 @@
     DvdMenuPlayer.prototype.onState = function (state) {
         var self = this;
         this.state = state;
+        this.stateAt = Date.now();
+        if (typeof state.ccTimeMs === 'number') { this.ccTime[state.cc] = state.ccTimeMs; }
         clearTimeout(this.applyTimer);
 
         if (state.error) {
@@ -373,18 +473,37 @@
 
         if (!state.error && !state.ended) { this.message(''); }
 
-        var inTitle = state.domain === 'title' && state.position !== null && state.position !== undefined;
-        this.seekable = inTitle;
-        if (inTitle && document.activeElement !== this.range) {
-            this.range.value = Math.round(state.position * 1000);
-        }
+        // Film controls: only in a title, and each button only where the disc has a choice.
+        var inTitle = state.domain === 'title';
+        var chapters = state.chapters || [];
+        var duration = state.durationMs || 0;
+        this.seekable = inTitle && duration > 0;
         this.pauseButton.textContent = state.paused ? '▶' : '⏸';
+        this.chapterButton.style.display = chapters.length > 1 ? '' : 'none';
+        this.audioButton.style.display = (state.audioTracks || []).length > 1 ? '' : 'none';
+        this.subtitleButton.style.display = (state.subtitles || []).length ? '' : 'none';
 
-        // Subtitle button: only where the disc has tracks (titles), labelled with what is on.
-        var tracks = state.subtitles || [];
-        var current = tracks.filter(function (t) { return t.id === state.subtitle; })[0];
-        this.subtitleButton.style.display = tracks.length ? '' : 'none';
-        this.subtitleButton.textContent = 'CC ' + (current ? (current.lang || ('#' + current.id)).toUpperCase() : 'off');
+        var shownSubtitle = (state.subtitles || []).filter(function (t) { return t.id === state.subtitle; })[0];
+        this.subtitleButton.textContent = 'CC ' + (shownSubtitle ? (shownSubtitle.lang || ('#' + shownSubtitle.id)).toUpperCase() : 'off');
+
+        if (this.seekable) {
+            this.range.max = duration;
+            this.total.textContent = formatTime(duration);
+            var marksKey = duration + ':' + chapters.map(function (c) { return c.startMs; }).join(',');
+            if (marksKey !== this.marksKey) {
+                this.marksKey = marksKey;
+                while (this.marks.firstChild) { this.marks.removeChild(this.marks.firstChild); }
+                chapters.slice(1).forEach(function (c) {
+                    var mark = el('div', 'dvdm-mark');
+                    mark.style.left = (c.startMs / duration * 100) + '%';
+                    self.marks.appendChild(mark);
+                });
+            }
+        }
+
+        if (!inTitle && this.listOpen) { this.closeList(); }
+        this.bottom.classList.toggle('dvdm-hidden', !this.seekable || this.bar.classList.contains('dvdm-hidden'));
+        this.tick();
         this.layout();
     };
 
@@ -425,16 +544,6 @@
         }).catch(function () {});
     };
 
-    /** Steps through: off, then each subtitle track of the title, then off again. */
-    DvdMenuPlayer.prototype.cycleSubtitle = function () {
-        var state = this.shown || this.state;
-        var tracks = (state && state.subtitles) || [];
-        if (!tracks.length) { return; }
-        var ids = [0].concat(tracks.map(function (t) { return t.id; }));
-        var next = ids[(ids.indexOf(state.subtitle) + 1) % ids.length];
-        this.send({ action: 'subtitle', stream: next });
-    };
-
     DvdMenuPlayer.prototype.togglePause = function () {
         var paused = this.state && this.state.paused;
         if (paused) {
@@ -446,45 +555,245 @@
         }
     };
 
-    DvdMenuPlayer.prototype.onKey = function (e) {
-        var map = {
-            ArrowUp: { action: 'up' },
-            ArrowDown: { action: 'down' },
-            ArrowLeft: { action: 'left' },
-            ArrowRight: { action: 'right' },
-            Enter: { action: 'ok' },
-            PageDown: { action: 'next' },
-            PageUp: { action: 'prev' },
-            MediaTrackNext: { action: 'next' },
-            MediaTrackPrevious: { action: 'prev' },
-            m: { action: 'menu', menu: 'root' },
-            M: { action: 'menu', menu: 'root' },
-            t: { action: 'menu', menu: 'title' },
-            T: { action: 'menu', menu: 'title' }
-        };
+    // ------------------------------------------------------------ time and seeking
 
-        if (e.key === 's' || e.key === 'S' || e.key === 'Subtitle') {
-            this.cycleSubtitle();
+    /**
+     * Where the picture on screen is in the title, in milliseconds.
+     *
+     * Exact when the player can tell which stretch (cc) is on screen: the server gives the
+     * title time at which each stretch starts, and the video element says how far into the
+     * stretch playback is. Otherwise an estimate from the server's reading position, which
+     * runs a little ahead of the screen.
+     */
+    DvdMenuPlayer.prototype.currentTimeMs = function () {
+        var state = this.state;
+        if (!state || state.domain !== 'title') { return null; }
+
+        if (this.pendingSeek !== null) {
+            var arrived = state.flushCc > this.seekFlushBase && this.playingCc >= state.flushCc;
+            if (!arrived && Date.now() - this.seekAt < 6000) { return this.pendingSeek; }
+            this.pendingSeek = null;
+        }
+
+        var t;
+        var cc = this.playingCc;
+        if (this.hls && this.ccTime[cc] !== undefined && this.ccStart[cc] !== undefined) {
+            t = this.ccTime[cc] + (this.video.currentTime - this.ccStart[cc]) * 1000;
+        } else {
+            t = state.timeMs - 1500;
+            if (!state.paused && !state.still) { t += Date.now() - this.stateAt; }
+        }
+
+        return Math.max(0, Math.min(t, state.durationMs || t));
+    };
+
+    /** Runs twice a second: moves the clock and the seek bar. */
+    DvdMenuPlayer.prototype.tick = function () {
+        if (!this.seekable || this.dragging) { return; }
+        var t = this.currentTimeMs();
+        if (t === null) { return; }
+        this.elapsed.textContent = formatTime(t);
+        this.range.value = t;
+    };
+
+    DvdMenuPlayer.prototype.seekTo = function (timeMs) {
+        var state = this.state;
+        if (!state || !this.seekable) { return; }
+        // Stop a little short of the end so "seek to the end" still shows something.
+        var target = Math.max(0, Math.min(timeMs, state.durationMs - 2000));
+        this.pendingSeek = target;
+        this.seekAt = Date.now();
+        this.seekFlushBase = state.flushCc;
+        this.send({ action: 'seek', timeMs: Math.round(target) });
+        this.tick();
+    };
+
+    DvdMenuPlayer.prototype.seekBy = function (deltaMs) {
+        var t = this.currentTimeMs();
+        if (t !== null) {
+            this.seekTo(t + deltaMs);
+            this.showBar();
+        }
+    };
+
+    // ------------------------------------------------------------------- lists
+
+    /**
+     * Shows a list to pick from. `items` are {label, detail, value, current}; `onPick` gets the value.
+     */
+    DvdMenuPlayer.prototype.openList = function (title, items, onPick) {
+        var self = this;
+        var list = this.list;
+        while (list.firstChild) { list.removeChild(list.firstChild); }
+        list.appendChild(el('h2', null, title));
+
+        var focus = null;
+        items.forEach(function (item) {
+            var b = el('button', 'dvdm-item');
+            b.type = 'button';
+            b.setAttribute('role', 'menuitemradio');
+            b.setAttribute('aria-checked', item.current ? 'true' : 'false');
+            b.appendChild(el('span', null, item.label));
+            b.appendChild(el('span', null, item.detail || ''));
+            b.addEventListener('click', function (e) {
+                e.stopPropagation();
+                self.closeList();
+                onPick(item.value);
+            });
+            list.appendChild(b);
+            if (item.current) { focus = b; }
+        });
+
+        list.classList.remove('dvdm-hidden');
+        this.listOpen = true;
+        this.showBar(true);
+        (focus || list.querySelector('.dvdm-item')).focus();
+    };
+
+    DvdMenuPlayer.prototype.closeList = function () {
+        this.listOpen = false;
+        this.list.classList.add('dvdm-hidden');
+        this.root.focus();
+        this.showBar();
+    };
+
+    DvdMenuPlayer.prototype.openChapters = function () {
+        var self = this;
+        var state = this.state;
+        var chapters = (state && state.chapters) || [];
+        if (chapters.length < 2 || state.domain !== 'title') { return; }
+        this.openList('Scenes', chapters.map(function (c) {
+            return { label: 'Chapter ' + c.number, detail: formatTime(c.startMs), value: c.number, current: c.number === state.chapter };
+        }), function (number) {
+            self.pendingSeek = chapters[number - 1].startMs;
+            self.seekAt = Date.now();
+            self.seekFlushBase = state.flushCc;
+            self.send({ action: 'chapter', number: number });
+        });
+    };
+
+    DvdMenuPlayer.prototype.openAudio = function () {
+        var self = this;
+        var state = this.state;
+        var tracks = (state && state.audioTracks) || [];
+        if (tracks.length < 2) { return; }
+        this.openList('Audio', tracks.map(function (t) {
+            var layout = { 1: 'Mono', 2: 'Stereo', 6: '5.1', 7: '6.1', 8: '7.1' }[t.channels] || '';
+            return {
+                label: languageName(t.lang, 'Track ' + t.id),
+                detail: [(t.format || '').toUpperCase(), layout].filter(Boolean).join(' '),
+                value: t.id,
+                current: t.id === state.audio
+            };
+        }), function (id) { self.send({ action: 'audio', stream: id }); });
+    };
+
+    DvdMenuPlayer.prototype.openSubtitles = function () {
+        var self = this;
+        var state = this.state;
+        var tracks = (state && state.subtitles) || [];
+        if (!tracks.length) { return; }
+        var items = [{ label: 'Off', value: 0, current: state.subtitle === 0 }].concat(tracks.map(function (t) {
+            return { label: languageName(t.lang, 'Track ' + t.id), value: t.id, current: t.id === state.subtitle };
+        }));
+        this.openList('Subtitles', items, function (id) { self.send({ action: 'subtitle', stream: id }); });
+    };
+
+    // -------------------------------------------------------------------- keys
+
+    DvdMenuPlayer.prototype.toggleFullscreen = function () {
+        try {
+            if (document.fullscreenElement) {
+                document.exitFullscreen();
+            } else if (this.root.requestFullscreen) {
+                this.root.requestFullscreen();
+            }
+        } catch (e) { /* not allowed here (some embedded browsers) */ }
+    };
+
+    DvdMenuPlayer.prototype.changeVolume = function (delta) {
+        var v = this.video;
+        v.muted = false;
+        v.volume = Math.max(0, Math.min(1, Math.round((v.volume + delta) * 10) / 10));
+        this.flash('Volume ' + Math.round(v.volume * 100) + '%');
+    };
+
+    /**
+     * Keys follow Jellyfin's web player while the film plays (space/K pause, left/right or J/L
+     * step, up/down volume, F full screen, M mute, Page Up/Down chapters, Home start). While a
+     * disc menu is on screen the arrows and Enter belong to the disc, as on a DVD remote.
+     */
+    DvdMenuPlayer.prototype.onKey = function (e) {
+        if (e.ctrlKey || e.altKey || e.metaKey) { return; }
+        var key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+        var handled = true;
+
+        if (this.listOpen) {
+            var items = Array.prototype.slice.call(this.list.querySelectorAll('.dvdm-item'));
+            var at = items.indexOf(document.activeElement);
+            if (key === 'ArrowDown') {
+                items[Math.min(items.length - 1, at + 1)].focus();
+            } else if (key === 'ArrowUp') {
+                items[Math.max(0, at - 1)].focus();
+            } else if (key === 'Escape' || key === 'Backspace' || key === 'BrowserBack' || key === 'GoBack') {
+                this.closeList();
+            } else if (key === 'Enter' || key === ' ') {
+                return; // let the focused item take it
+            }
             e.preventDefault();
             e.stopImmediatePropagation();
             return;
         }
 
-        var handled = true;
+        // A control reached with Tab keeps its own Enter/Space.
+        var focused = document.activeElement;
+        if ((key === 'Enter' || key === ' ') && focused && focused.classList && focused.classList.contains('dvdm-c')) {
+            return;
+        }
+
         var inMenu = this.shown && this.shown.buttons.length > 0;
-        if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') {
+        var disc = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'ok', ' ': 'ok' };
+
+        if (key === 'Escape' || key === 'BrowserBack' || key === 'GoBack') {
             this.close();
-        } else if (e.key === 'Backspace') {
+        } else if (key === 'Backspace') {
             this.send({ action: 'back' });
-        } else if (e.key === ' ' || e.key === 'MediaPlayPause') {
-            if (inMenu) { this.send({ action: 'ok' }); } else { this.togglePause(); }
-        } else if (map[e.key]) {
-            // Outside menus the arrow keys have nothing to select; keep them for the seek bar.
-            if (!inMenu && e.key.indexOf('Arrow') === 0 && document.activeElement === this.range) {
-                handled = false;
-            } else {
-                this.send(map[e.key]);
-            }
+        } else if (key === 'd') {
+            this.send({ action: 'menu', menu: 'root' });
+        } else if (key === 't') {
+            this.send({ action: 'menu', menu: 'title' });
+        } else if (key === 'c') {
+            this.openChapters();
+        } else if (key === 'a') {
+            this.openAudio();
+        } else if (key === 's' || key === 'Subtitle') {
+            this.openSubtitles();
+        } else if (key === 'f') {
+            this.toggleFullscreen();
+        } else if (key === 'm') {
+            this.video.muted = !this.video.muted;
+            this.flash(this.video.muted ? 'Muted' : 'Sound on');
+        } else if (key === 'PageUp' || key === 'MediaTrackNext') {
+            this.send({ action: 'next' });
+        } else if (key === 'PageDown' || key === 'MediaTrackPrevious') {
+            this.send({ action: 'prev' });
+        } else if (inMenu && disc[key]) {
+            this.send({ action: disc[key] });
+        } else if (key === ' ' || key === 'k' || key === 'MediaPlayPause') {
+            this.togglePause();
+            this.showBar();
+        } else if (key === 'ArrowLeft' || key === 'j' || key === 'MediaRewind') {
+            this.seekBy(-10000);
+        } else if (key === 'ArrowRight' || key === 'l' || key === 'MediaFastForward') {
+            this.seekBy(30000);
+        } else if (key === 'ArrowUp') {
+            this.changeVolume(0.1);
+        } else if (key === 'ArrowDown') {
+            this.changeVolume(-0.1);
+        } else if (key === 'Home') {
+            this.seekTo(0);
+        } else if (key === 'Enter') {
+            this.showBar();
         } else {
             handled = false;
         }
@@ -501,18 +810,29 @@
     DvdMenuPlayer.prototype.showBar = function (sticky) {
         var self = this;
         this.bar.classList.remove('dvdm-hidden');
-        this.seek.classList.toggle('dvdm-hidden', !this.seekable);
+        this.bottom.classList.toggle('dvdm-hidden', !this.seekable);
         clearTimeout(this.hideTimer);
-        if (!sticky) {
+        if (!sticky && !this.listOpen) {
             this.hideTimer = setTimeout(function () {
+                if (self.listOpen || (self.state && self.state.paused)) { return; }
                 self.bar.classList.add('dvdm-hidden');
-                self.seek.classList.add('dvdm-hidden');
+                self.bottom.classList.add('dvdm-hidden');
             }, 3500);
         }
     };
 
     DvdMenuPlayer.prototype.message = function (text) {
-        if (this.msg) { this.msg.textContent = text || ''; }
+        clearTimeout(this.flashTimer);
+        this.sticky = text || '';
+        if (this.msg) { this.msg.textContent = this.sticky; }
+    };
+
+    /** A short note (volume, mute) that gives way to any standing message. */
+    DvdMenuPlayer.prototype.flash = function (text) {
+        var self = this;
+        clearTimeout(this.flashTimer);
+        this.msg.textContent = text;
+        this.flashTimer = setTimeout(function () { self.msg.textContent = self.sticky || ''; }, 1200);
     };
 
     DvdMenuPlayer.prototype.close = function () {
@@ -520,6 +840,9 @@
         this.closed = true;
         clearTimeout(this.hideTimer);
         clearTimeout(this.applyTimer);
+        clearTimeout(this.flashTimer);
+        clearInterval(this.clock);
+        if (document.fullscreenElement === this.root) { try { document.exitFullscreen(); } catch (e) { /* ignore */ } }
         window.removeEventListener('keydown', this._onKey, true);
         window.removeEventListener('resize', this._onResize);
         if (this.hls) { this.hls.destroy(); }

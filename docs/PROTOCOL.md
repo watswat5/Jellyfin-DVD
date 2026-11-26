@@ -83,6 +83,11 @@ for a change and then returns the current state anyway. Loop on it.
   "highlighted": 1,
   "subtitles": [ { "id": 1, "lang": "en" }, { "id": 2, "lang": "fr" } ],
   "subtitle": 0,
+  "audioTracks": [ { "id": 1, "lang": "en", "format": "ac3", "channels": 6 } ],
+  "audio": 1,
+  "chapters": [ { "number": 1, "startMs": 0 }, { "number": 2, "startMs": 612000 } ],
+  "durationMs": 5820000,
+  "ccTimeMs": 612000,
   "timeMs": 3600,
   "position": null,
   "ended": false,
@@ -101,8 +106,13 @@ for a change and then returns the current state anyway. Loop on it.
 | `highlighted` | `id` of the selected button, 0 if none. |
 | `subtitles` | Subtitle tracks of the current title: `id` and, when the disc gives one, a two-letter `lang`. Empty in menus. |
 | `subtitle` | `id` of the track being shown, 0 when subtitles are off. |
+| `audioTracks` | Audio tracks of the current title: `id`, `lang`, the `format` on the disc and its `channels` (0 if unknown). Empty in menus. |
+| `audio` | `id` of the track being played, 0 when unknown. |
+| `chapters` | Chapters of the current title with their start times. Empty in menus. |
+| `durationMs` | Length of the current title; null/absent in menus. |
+| `ccTimeMs` | Title time of the first frame of stretch `cc`. See "The clock". Null/absent in menus and for a moment after a jump. |
 | `title`, `chapter` | Where the disc is. |
-| `timeMs` | Elapsed time in the current programme. Informational. |
+| `timeMs` | Where the server is reading in the title: a second or two ahead of the screen. Use "The clock" for display. |
 | `position` | 0..1 through the current title; null/absent in menus. |
 | `ended` | The disc stopped; the session will not produce more video. |
 | `error` | A message for the viewer when the session failed. |
@@ -122,7 +132,9 @@ Body `{ "action": "...", ... }`, answer 204. Input is applied in order.
 | `menu` | `menu`: `root` (default), `title`, `audio`, `subpicture`, `angle`, `chapter` | The remote's Menu keys. `root` falls back to the top menu on discs without one. |
 | `back` | | "Return" / go up one level. |
 | `next` `prev` | | Chapter skip. |
-| `seek` | `fraction` (0..1 of the title) | Jump within the current title. |
+| `seek` | `timeMs` (preferred), or `fraction` (0..1 of the title) | Jump within the current title, to the nearest point the disc's tables allow. |
+| `chapter` | `number` | Play that chapter of the current title. |
+| `audio` | `stream`: a track `id`, or -1 for "whatever the disc chose" | Play that audio track in the current title. |
 | `subtitle` | `stream`: a track `id`, 0 for off, -1 for "whatever the disc chose" | Show that subtitle track in the current title. |
 | `skip` | | Leave a still frame early. |
 | `pause` `play` | | Stop and restart the disc. Pause the player as well. |
@@ -142,6 +154,28 @@ The disc can switch subtitles itself (its language menu); `subtitle` in the stat
 A `subtitle` input overrides the disc's choice until the viewer uses the disc's own menu again or
 the title changes to one without that track. Subtitles the disc marks as *forced* show even when
 `subtitle` is 0, as on a real player.
+
+## Audio
+
+`audio` works like `subtitle`: the disc's own audio menu sets it, an `audio` input overrides that
+until the viewer uses the disc's menu again, and a change re-encodes from the current spot with a
+`flushCc`. The stream itself is always stereo AAC for now, whatever the disc holds.
+
+## The clock
+
+To show elapsed time, and to compute targets for relative seeks, use `ccTimeMs`:
+
+    time on screen = ccTimeMs of the stretch being played
+                     + (player position - player position where that stretch began)
+
+Keep `ccTimeMs` per `cc` as states arrive, and note where each `cc` starts in your player
+(hls.js: the smallest `frag.start` seen for that `frag.cc`). This is exact to within about half a
+second and needs no guessing about buffers. A stretch never contains a jump, so the sum stays
+right until the next discontinuity.
+
+If your player cannot tell which stretch is on screen, fall back to `timeMs` minus about 1.5
+seconds, advanced by your own clock between states. Poll `State` every few seconds (`waitMs`
+5000) so that fallback, and `position`, stay fresh.
 
 ## Staying in step
 

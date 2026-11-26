@@ -99,15 +99,24 @@ plugin's XML configuration file for now; there is no settings page yet.
 
 ### Controls
 
+![The player's controls during the film](docs/img/web-player-controls.png)
+
+While a disc menu is on screen, the arrow keys and Enter belong to the disc, as on a DVD remote.
+During the film the keys are the ones Jellyfin's own web player uses.
+
 | | Keyboard / remote | Touch / mouse |
 | --- | --- | --- |
-| Move in menus | arrow keys | point at a button |
-| Select | Enter | tap or click the button |
-| Disc menu / top menu | `M` / `T` | buttons in the top bar |
-| Chapters | Page Up / Page Down | buttons in the top bar |
-| Pause | Space | button in the top bar |
-| Subtitles (off, then each track) | `S` | CC button in the top bar |
-| Go up a level | Backspace | |
+| Move and select in disc menus | arrow keys, Enter | tap or click the menu button |
+| Disc menu / top menu | `D` / `T` | Menu, Top menu |
+| Go up a level in the disc | Backspace | |
+| Pause | Space or `K` | pause button |
+| Step back 10 s / forward 30 s | Left or `J` / Right or `L` | drag the seek bar |
+| Next / previous chapter | Page Up / Page Down | chapter buttons |
+| Pick a chapter | `C` | Scenes |
+| Pick an audio track | `A` | Audio |
+| Pick subtitles | `S` | CC |
+| Volume, mute | Up / Down, `M` | |
+| Full screen | `F` | full-screen button |
 | Close | Esc | ✕ |
 
 ## What works today
@@ -120,7 +129,11 @@ Chrome:
 - Button navigation by keys, by pointing and by tapping; button commands (the test disc uses a
   register to carry "start at chapter 2" from the menu into the title).
 - Titles in 4:3 and 16:9, with the stream switching size between menu and feature.
-- Chapter skip, seeking, pause, the Menu key, and discs returning to their menu at the end of a title.
+- Chapter skip, pause, the Menu key, and discs returning to their menu at the end of a title.
+- A chapter list, seeking to a time, a seek bar with chapter marks, and a clock that matches the
+  picture (checked against a timecode burned into the test film).
+- Audio tracks: switched through the disc's menu or the Audio list, checked by the pitch of the
+  decoded sound.
 - Subtitles: drawn into the picture from the disc's own subtitle tracks and colours, switched
   either through the disc's menu or with the CC button, and checked by finding them in the
   decoded video.
@@ -132,12 +145,16 @@ Chrome:
 
 - **Highlights are drawn by the client** as a box around the selected button, not with the disc's
   own highlight artwork. Menus are fully usable but not pixel-identical yet.
-- **Subtitles are part of the picture.** They cannot be restyled or moved, and switching them
-  takes about a second. Audio can only be switched through the disc's own menu for now.
+- **Subtitles are part of the picture.** They cannot be restyled or moved. Switching subtitles
+  or audio takes about a second.
+- **Sound is stereo.** 5.1 tracks are mixed down for now.
+- **Seeking is as fine as the disc's tables**, usually within half a second to a few seconds.
 - **Nothing is reported back to Jellyfin**: no resume point, no "watched" tick, no entry in the
   dashboard's active streams.
 - Video is always re-encoded on the CPU (H.264/AAC). DVD resolution makes that cheap, but it
   ignores Jellyfin's hardware-acceleration settings.
+- The player is still a separate screen with its own controls; Jellyfin's own player does not
+  drive the disc yet (step 3 of [the controls plan](docs/CONTROLS-PLAN.md)).
 - Only tried with one synthetic disc so far. Commercial discs do stranger things; expect bugs,
   and please report them with the server log.
 - Session ids work as passwords for their stream (that is what lets ordinary video players fetch

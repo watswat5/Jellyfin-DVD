@@ -21,6 +21,8 @@ A separate playback screen, used only for DVD items, so the regular player is le
 | `POST Sessions` | Jellyfin SDK's authenticated HTTP client (it adds the `Authorization` header). |
 | `streamPath` (HLS) | Media3 ExoPlayer with `HlsMediaSource`; no headers needed. |
 | `State` long-poll | A coroutine looping on OkHttp; keep `seq`. |
+| `chapters`, `audioTracks`, `subtitles` | The app's existing chapter, audio and subtitle pickers, sending `chapter`, `audio`, `subtitle`. |
+| `ccTimeMs`, `durationMs` | The seek bar and clock ("The clock" in the protocol). |
 | `buttons`, `highlighted` | A transparent view over the `PlayerView`, laid out on the video's content rectangle; draw a focus ring on the highlighted button. |
 | Rule 1 (apply at `cc`) | Start with the timeout fallback. Later read the discontinuity sequence from the current `HlsMediaPlaylist` for exact timing. |
 | Rule 2 (`flushCc`) | `player.seekToDefaultPosition()` once the playlist contains the new stretch. |
@@ -31,7 +33,7 @@ A separate playback screen, used only for DVD items, so the regular player is le
 
 | Key | In a menu | In the feature |
 | --- | --- | --- |
-| D-pad | `up` `down` `left` `right` | left/right: `seek` by a step; up/down: show the control bar |
+| D-pad | `up` `down` `left` `right` | left/right: `seek` by `timeMs` (10 s back, 30 s forward); up/down: show the control bar |
 | Centre / Enter | `ok` | `pause` / `play` |
 | Back | `back`; if the disc has nowhere to go up, leave DVD mode | show "Disc menu / Stop" |
 | Menu, or long-press centre | `menu` (`root`) | `menu` (`root`) |

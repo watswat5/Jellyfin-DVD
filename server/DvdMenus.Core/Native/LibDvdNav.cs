@@ -176,6 +176,32 @@ internal static class LibDvdNav
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     public static extern sbyte dvdnav_get_active_audio_stream(IntPtr self);
 
+    // The same naming quirk as the subpicture call below: logical in, physical out (or -1).
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern sbyte dvdnav_get_audio_logical_stream(IntPtr self, byte logical);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern ushort dvdnav_audio_stream_to_lang(IntPtr self, byte logical);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern ushort dvdnav_audio_stream_format(IntPtr self, byte logical);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern ushort dvdnav_audio_stream_channels(IntPtr self, byte logical);
+
+    // *times is allocated with malloc and must be freed by the caller.
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint dvdnav_describe_title_chapters(IntPtr self, int title, out IntPtr times, out ulong duration);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_part_play(IntPtr self, int title, int part);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_jump_to_sector_by_time(IntPtr self, ulong timeInPtsTicks, int mode);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_time_search(IntPtr self, ulong timeInPtsTicks);
+
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     public static extern sbyte dvdnav_get_active_spu_stream(IntPtr self);
 

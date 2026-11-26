@@ -52,6 +52,29 @@ def send(session, **message):
     call("POST", session["inputPath"], message)
 
 
+def newest_segments(session, count):
+    playlist = call("GET", session["streamPath"]).decode()
+    newest = playlist.split("#EXT-X-DISCONTINUITY\n")[-1]
+    names = [line for line in newest.splitlines() if line.startswith("seg/")][-count:]
+    assert names, playlist
+    return [call("GET", session["streamPath"].rsplit("/", 1)[0] + "/" + name) for name in names]
+
+
+def tone(session, settle=4):
+    """Pitch of the audio in the newest stretch: the test disc's English track is 440 Hz, French 880."""
+    time.sleep(settle)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "s.ts")
+        with open(path, "wb") as f:
+            f.write(newest_segments(session, 1)[0])
+        raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", "48000",
+                                       "-f", "s16le", "-"])
+    samples = [int.from_bytes(raw[i:i + 2], "little", signed=True) for i in range(0, len(raw) - 1, 2)]
+    crossings = sum(1 for a, b in zip(samples, samples[1:]) if (a < 0) != (b < 0))
+    hz = crossings / 2 / (len(samples) / 48000)
+    return 440 if abs(hz - 440) < abs(hz - 880) else 880
+
+
 def subtitle_bars(session, settle=5):
     """Looks for the test disc's subtitle bars in the newest stretch of the stream.
 
@@ -59,16 +82,12 @@ def subtitle_bars(session, settle=5):
     blocks at known places, on for 1.5 s of every 2 s, so a few seconds of video is enough.
     """
     time.sleep(settle)
-    playlist = call("GET", session["streamPath"]).decode()
-    newest = playlist.split("#EXT-X-DISCONTINUITY\n")[-1]
-    names = [line for line in newest.splitlines() if line.startswith("seg/")][-4:]
-    assert names, playlist
     seen = [False, False]
     with tempfile.TemporaryDirectory() as tmp:
-        for name in names:
+        for data in newest_segments(session, 4):
             path = os.path.join(tmp, "s.ts")
             with open(path, "wb") as f:
-                f.write(call("GET", session["streamPath"].rsplit("/", 1)[0] + "/" + name))
+                f.write(data)
             # Bars sit at x=100..300 and x=420..620 of the 720-wide disc frame, y=380..420;
             # the stream is 852 wide. Average a patch well inside each bar, per frame.
             for i, x in enumerate((140, 520)):
@@ -193,10 +212,60 @@ if shutil.which("ffmpeg"):
     assert subtitle_bars(session) == (False, True), "French bar expected after the disc's own command"
     print("ok   French subtitle is in the picture, chosen by the disc")
 
+    # Audio. Button 3 also switched the disc to its French track.
+    french = wait_for(session, "the title lists two audio tracks; the disc chose French",
+                      lambda s: [t.get("lang") for t in s.get("audioTracks", [])] == ["en", "fr"] and s["audio"] == 2)
+    assert french["audioTracks"][0]["format"] == "ac3", french["audioTracks"]
+    assert tone(session) == 880, "French track (880 Hz) expected"
+    print("ok   French audio is playing, chosen by the disc")
+
+    send(session, action="audio", stream=1)
+    wait_for(session, "viewer picked English audio, with a flush",
+             lambda s: s["audio"] == 1 and s["flushCc"] > french["flushCc"])
+    assert tone(session) == 440, "English track (440 Hz) expected"
+    print("ok   English audio is playing")
+
+    send(session, action="audio", stream=2)
+    wait_for(session, "viewer picked French audio", lambda s: s["audio"] == 2)
+    assert tone(session) == 880, "French track (880 Hz) expected"
+    print("ok   French audio is playing again")
+
     send(session, action="menu", menu="root")
     wait_for(session, "back in the menu", lambda s: s["domain"] == "menu" and len(s["buttons"]) == 3)
     send(session, action="button", button=1, activate=True)
-    wait_for(session, "button 1 again", lambda s: s["domain"] == "title" and s["chapter"] == 1)
+    wait_for(session, "button 1 again: the disc's own choice (English) replaces the viewer's pick",
+             lambda s: s["domain"] == "title" and s["chapter"] == 1 and s["audio"] == 1)
+
+    # Chapters and time.
+    described = wait_for(session, "the title describes itself",
+                         lambda s: s.get("durationMs") and len(s.get("chapters", [])) == 3)
+    starts = [c["startMs"] for c in described["chapters"]]
+    assert abs(described["durationMs"] - 30000) < 700, described["durationMs"]
+    assert starts[0] == 0 and abs(starts[1] - 10000) < 700 and abs(starts[2] - 20000) < 700, starts
+    print(f"ok   duration {described['durationMs']} ms, chapters start at {starts}")
+
+    time.sleep(3)  # let this stretch produce a segment, so the jump gets a new cc
+    send(session, action="chapter", number=3)
+    third = wait_for(session, "chapter 3 chosen from the list, with a flush and the new stretch's start time",
+                     lambda s: s["chapter"] == 3 and s["flushCc"] > described["flushCc"]
+                     and s.get("ccTimeMs") is not None and s["cc"] >= s["flushCc"])
+    assert abs(third["ccTimeMs"] - starts[2]) < 700, (third["ccTimeMs"], starts[2])
+    print(f"ok   the stretch after the jump starts at {third['ccTimeMs']} ms of the title")
+    send(session, action="chapter", number=1)
+    wait_for(session, "chapter 1 chosen from the list", lambda s: s["chapter"] == 1)
+
+    send(session, action="seek", timeMs=15000)
+    sought = wait_for(session, "seek to 0:15 landed in chapter 2", lambda s: s["chapter"] == 2)
+    for _ in range(10):
+        sought = call("GET", session["statePath"])
+        if 13000 <= sought["timeMs"] <= 19500:
+            break
+        time.sleep(0.5)
+    assert 13000 <= sought["timeMs"] <= 19500, sought["timeMs"]
+    print(f"ok   after seeking to 15000 ms the disc reports {sought['timeMs']} ms")
+
+    send(session, action="chapter", number=1)
+    wait_for(session, "back to chapter 1", lambda s: s["chapter"] == 1)
 send(session, action="seek", fraction=0.7)  # chapter 3 starts about two thirds in
 wait_for(session, "seek landed in chapter 3", lambda s: s["domain"] == "title" and s["chapter"] == 3)
 wait_for(session, "title ended and the disc returned to its menu by itself",
