@@ -23,6 +23,8 @@ public sealed class DvdSession : IDisposable
     private const int PaceLeadMs = 1500;
     private const int MaxConsecutiveFailures = 4;
 
+    private static ReadOnlySpan<byte> SequenceHeader => [0x00, 0x00, 0x01, 0xB3];
+
     private readonly DvdVm _vm;
     private readonly DvdSessionOptions _options;
     private readonly ILogger _log;
@@ -41,6 +43,8 @@ public sealed class DvdSession : IDisposable
     // Pump-thread state.
     private FfmpegRun? _run;
     private int _runCounter;
+    private bool _runHasSequence;
+    private int _runSkipped;
     private int _preNavs;
     private int _lastVobuMs;
     private int _failures;
@@ -336,10 +340,36 @@ public sealed class DvdSession : IDisposable
             return;
         }
 
-        if (!_run.Write(_block, len))
+        if (!Feed(_block, len, kind))
         {
             OnRunFailed();
         }
+    }
+
+    /// <summary>
+    /// Writes a pack to the current run, but drops everything before the run's first MPEG-2
+    /// sequence header: ffmpeg cannot decode that video, and some discs (cells entered
+    /// mid-GOP, clips authored with late headers) hold megabytes of it, more than ffmpeg
+    /// probes before giving up on finding the video stream at all.
+    /// </summary>
+    private bool Feed(byte[] block, int len, PsBlockKind kind)
+    {
+        if (!_runHasSequence)
+        {
+            if (kind != PsBlockKind.Video || block.AsSpan(0, len).IndexOf(SequenceHeader) < 0)
+            {
+                _runSkipped++;
+                return true;
+            }
+
+            _runHasSequence = true;
+            if (_runSkipped > 0)
+            {
+                _log.LogDebug("DVD session {Id}: skipped {Count} packs before the first sequence header", Id, _runSkipped);
+            }
+        }
+
+        return _run!.Write(block, len);
     }
 
     private void OnNavPacket(int len)
@@ -595,6 +625,8 @@ public sealed class DvdSession : IDisposable
 
         _currentCc = cc;
         _awaitingNextRun = false;
+        _runHasSequence = false;
+        _runSkipped = 0;
         ResolveAudio(); // now that the run exists, "audio" in the state reflects what it carries
         _log.LogDebug(
             "DVD session {Id}: run {Prefix} cc={Cc} audio={Audio} subtitle={Subtitle} forcedOnly={Forced} still={Still}",
@@ -613,7 +645,7 @@ public sealed class DvdSession : IDisposable
                 continue;
             }
 
-            if (!_run.Write(block, block.Length))
+            if (!Feed(block, block.Length, kind))
             {
                 break;
             }
