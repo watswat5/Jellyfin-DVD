@@ -90,27 +90,32 @@ docker compose build
 say "Starting Jellyfin"
 docker compose up -d
 
-say "Waiting for Jellyfin to answer on port $port"
-ready=""
-for _ in $(seq 1 90); do
-    # /health answers while Jellyfin is still loading; this path only answers once it is up.
-    if docker compose exec -T jellyfin curl -fsS -o /dev/null http://localhost:8096/System/Info/Public 2>/dev/null; then
-        ready=1
-        break
-    fi
+say "Waiting for Jellyfin to finish starting (a first start prepares its database)"
+# The plugin's own address is the test: Jellyfin answers other requests with a "still loading"
+# page while it starts, so only a real reply from the plugin means everything is up.
+reply=""
+for _ in $(seq 1 120); do
+    reply="$(docker compose exec -T jellyfin curl -fsS http://localhost:8096/DvdMenus/Protocol 2>/dev/null || true)"
+    case "$reply" in
+        *'"protocol"'*) break ;;
+    esac
+    reply=""
     sleep 2
 done
 
-if [ -z "$ready" ]; then
+if [ -z "$reply" ]; then
     docker compose logs --tail 40 jellyfin || true
+    if docker compose exec -T jellyfin curl -fsS -o /dev/null http://localhost:8096/System/Info/Public 2>/dev/null; then
+        fail "Jellyfin is running, but the DVD Menus plugin does not answer.
+Look for lines mentioning DvdMenus in the log above ('docker compose logs jellyfin' shows all of it)."
+    fi
     fail "Jellyfin did not come up. The last log lines are above; 'docker compose logs -f' shows more."
 fi
 
-if docker compose exec -T jellyfin curl -fsS http://localhost:8096/DvdMenus/Protocol 2>/dev/null | grep -q '"available":true'; then
-    plugin="DVD Menus plugin: loaded and ready."
-else
-    plugin="DVD Menus plugin: NOT answering. Check 'docker compose logs jellyfin' for lines mentioning DvdMenus."
-fi
+case "$reply" in
+    *'"available":true'*) plugin="DVD Menus plugin: loaded and ready." ;;
+    *) plugin="DVD Menus plugin: loaded, but it reports a problem: $reply" ;;
+esac
 
 cat <<EOF
 
