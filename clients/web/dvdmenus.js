@@ -6,7 +6,10 @@
  *
  * Two layers in one file:
  *   1. DvdMenuPlayer: a self-contained player that speaks the protocol in docs/PROTOCOL.md.
- *      It knows nothing about Jellyfin. clients/web/dev.html uses it directly.
+ *      It knows nothing about Jellyfin. clients/web/dev.html uses it directly, and so does the
+ *      converter's test viewer (server/DvdMenus.Convert/Viewer/web/viewer.js). On a converted
+ *      disc it switches to a second video element for titles that have a compressed file
+ *      (state.media) and back to the menu stream when the disc leaves them.
  *   2. Jellyfin glue (bottom of the file): adds a "DVD menu" button to item pages in the
  *      Jellyfin web client. The official Android and iOS apps load that same web client,
  *      so this covers them too.
@@ -23,6 +26,7 @@
 
     var PROTOCOL = 1;
     var STATE_APPLY_TIMEOUT_MS = 4000; // show menu buttons even if we cannot tell where playback is
+    var POSITION_INTERVAL_MS = 1000;   // how often a playing compressed title reports its position
 
     // ------------------------------------------------------------------ helpers
 
@@ -73,7 +77,9 @@
             '.dvdm-root{position:fixed;inset:0;z-index:100000;background:#000;color:#fff;font-family:inherit;',
             'user-select:none;-webkit-user-select:none;touch-action:manipulation;outline:none;',
             '-webkit-tap-highlight-color:transparent}',
+            '.dvdm-root.dvdm-embedded{position:absolute;z-index:auto}',
             '.dvdm-video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}',
+            '.dvdm-video.dvdm-off{visibility:hidden}',
             '.dvdm-layer{position:absolute;pointer-events:none}',
             '.dvdm-btn{position:absolute;box-sizing:border-box;border:2px solid transparent;border-radius:4px;',
             'pointer-events:auto;cursor:pointer;background:transparent;padding:0;margin:0}',
@@ -123,6 +129,9 @@
      * @param {string} options.baseUrl   URL of the DvdMenus API root, no trailing slash.
      * @param {function():object} [options.headers]  Extra headers for session creation (auth).
      * @param {function()} [options.onClose]
+     * @param {HTMLElement} [options.container]  Element to play in instead of the whole window.
+     * @param {boolean} [options.keys]  Listen to the keyboard (default true).
+     * @param {function(string)} [options.onEvent]  Told about media switches, for debugging.
      */
     function DvdMenuPlayer(options) {
         this.baseUrl = options.baseUrl.replace(/\/+$/, '');
@@ -142,6 +151,13 @@
         this.ccTime = {};         // cc -> title time of its first frame (from the server)
         this.ccStart = {};        // cc -> player time of its first frame (from hls.js)
         this.listOpen = false;
+        this.container = options.container || null;
+        this.keys = options.keys !== false;
+        this.onEvent = options.onEvent || function () {};
+        this.media = null;        // the compressed title being played (state.media), or null
+        this.mediaHls = null;
+        this.mediaEnded = 0;      // generation whose end was reported
+        this.mediaTimer = 0;
         this._onKey = this.onKey.bind(this);
         this._onResize = this.layout.bind(this);
     }
@@ -182,7 +198,7 @@
 
     DvdMenuPlayer.prototype.buildDom = function () {
         var self = this;
-        var root = this.root = el('div', 'dvdm-root');
+        var root = this.root = el('div', 'dvdm-root' + (this.container ? ' dvdm-embedded' : ''));
         root.tabIndex = -1;
 
         var video = this.video = el('video', 'dvdm-video');
@@ -190,6 +206,12 @@
         video.setAttribute('playsinline', '');
         video.autoplay = true;
         root.appendChild(video);
+
+        // Compressed titles play here, so going back to the menu stream needs no reload.
+        var mediaVideo = this.mediaVideo = el('video', 'dvdm-video dvdm-media dvdm-off');
+        mediaVideo.playsInline = true;
+        mediaVideo.setAttribute('playsinline', '');
+        root.appendChild(mediaVideo);
 
         this.layer = el('div', 'dvdm-layer');
         root.appendChild(this.layer);
@@ -251,9 +273,13 @@
         bottom.appendChild(seekRow);
 
         var buttons = el('div', 'dvdm-buttons');
-        button(buttons, '⏮', 'Previous chapter (Page Down)', function () { self.send({ action: 'prev' }); });
+        button(buttons, '⏮', 'Previous chapter (Page Down)', function () {
+            if (self.media) { self.skipMedia(false); } else { self.send({ action: 'prev' }); }
+        });
         this.pauseButton = button(buttons, '⏸', 'Pause (Space)', function () { self.togglePause(); });
-        button(buttons, '⏭', 'Next chapter (Page Up)', function () { self.send({ action: 'next' }); });
+        button(buttons, '⏭', 'Next chapter (Page Up)', function () {
+            if (self.media) { self.skipMedia(true); } else { self.send({ action: 'next' }); }
+        });
         buttons.appendChild(el('div', 'dvdm-spacer'));
         this.chapterButton = button(buttons, 'Scenes', 'Chapters (C)', function () { self.openChapters(); });
         this.audioButton = button(buttons, 'Audio', 'Audio track (A)', function () { self.openAudio(); });
@@ -286,11 +312,15 @@
 
         video.addEventListener('loadedmetadata', this._onResize);
         video.addEventListener('resize', this._onResize);
+        mediaVideo.addEventListener('loadedmetadata', this._onResize);
+        mediaVideo.addEventListener('ended', function () { self.reportEnded(); });
+        mediaVideo.addEventListener('seeked', function () { self.reportPosition(); });
+        mediaVideo.addEventListener('playing', function () { if (self.media) { self.mediaReady = true; } });
         window.addEventListener('resize', this._onResize);
-        window.addEventListener('keydown', this._onKey, true);
+        if (this.keys) { window.addEventListener('keydown', this._onKey, true); }
         this.clock = setInterval(function () { self.tick(); }, 500);
 
-        document.body.appendChild(root);
+        (this.container || document.body).appendChild(root);
         root.focus();
         this.showBar();
     };
@@ -408,6 +438,12 @@
             this.showBar(true);
         }
 
+        if (state.media && (!this.media || this.media.generation !== state.media.generation)) {
+            this.startMedia(state.media);
+        } else if (!state.media && this.media) {
+            this.stopMedia();
+        }
+
         if (!this.applyState()) {
             // Playback has not reached this part of the stream yet (or we cannot tell).
             // Hide stale buttons now, and fall back to a timer.
@@ -422,7 +458,8 @@
     DvdMenuPlayer.prototype.applyState = function (force) {
         var state = this.state;
         if (!state) { return false; }
-        var reached = force || (this.hls ? this.playingCc >= state.cc : false) ||
+        // A compressed title has no place in the menu stream: its state applies at once.
+        var reached = force || !!state.media || (this.hls ? this.playingCc >= state.cc : false) ||
             (this.shown && this.shown.cc === state.cc);
         if (!reached) { return false; }
         clearTimeout(this.applyTimer);
@@ -511,7 +548,7 @@
 
     /** Keeps the button layer exactly over the picture inside the letterboxed video element. */
     DvdMenuPlayer.prototype.layout = function () {
-        var v = this.video;
+        var v = this.media ? this.mediaVideo : this.video;
         if (!v || !this.root) { return; }
         var cw = this.root.clientWidth;
         var ch = this.root.clientHeight;
@@ -535,6 +572,150 @@
         return (x < 0 || x > 1 || y < 0 || y > 1) ? null : { x: x, y: y };
     };
 
+    // ------------------------------------------------------- compressed titles
+
+    /** File time (ms) under the playhead of the compressed title, or null. */
+    DvdMenuPlayer.prototype.mediaTimeMs = function () {
+        if (!this.media) { return null; }
+        // Until the new stream plays, the element's time is not yet at the start position.
+        if (!this.mediaReady) { return this.media.startMs; }
+        return this.media.offsetMs + this.mediaVideo.currentTime * 1000;
+    };
+
+    /** The disc entered a title with a compressed file (or the server restarted its stream). */
+    DvdMenuPlayer.prototype.startMedia = function (media) {
+        var self = this;
+        var first = !this.media;
+        this.media = media;
+        this.mediaReady = false;
+        this.mediaEnded = 0;
+        this.pendingSeek = null;
+        this.onEvent((first ? 'media on: ' : 'media restart: ') + media.url + ' from ' + media.startMs + ' ms (playlist at ' + media.offsetMs + ' ms, ' + media.codec + ')');
+        if (this.mediaHls) { this.mediaHls.destroy(); this.mediaHls = null; }
+
+        var video = this.mediaVideo;
+        var menuVideo = this.video;
+        var src = this.url(media.url);
+        var start = Math.max(0, (media.startMs - media.offsetMs) / 1000);
+        video.muted = menuVideo.muted;
+        video.volume = menuVideo.volume;
+        menuVideo.pause();
+        menuVideo.classList.add('dvdm-off');
+        video.classList.remove('dvdm-off');
+        this.draw(this.state);
+
+        var Hls = window.Hls;
+        if (this.hls && Hls && Hls.isSupported()) {
+            var hls = this.mediaHls = new Hls({
+                startPosition: start,
+                maxBufferLength: 30,
+                backBufferLength: 30,
+                manifestLoadingMaxRetry: 8,
+                levelLoadingMaxRetry: 8,
+                fragLoadingMaxRetry: 8
+            });
+            hls.on(Hls.Events.ERROR, function (_e, data) {
+                if (!data.fatal || hls !== self.mediaHls) { return; }
+                if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+                    hls.recoverMediaError();
+                } else if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !self.closed) {
+                    setTimeout(function () { if (hls === self.mediaHls) { hls.startLoad(); } }, 1000);
+                } else {
+                    self.message('Playback error: ' + data.details);
+                }
+            });
+            hls.loadSource(src);
+            hls.attachMedia(video);
+        } else {
+            video.src = src;
+            video.addEventListener('loadedmetadata', function seekOnce() {
+                video.removeEventListener('loadedmetadata', seekOnce);
+                if (start > 0) { video.currentTime = start; }
+            });
+        }
+
+        if (!this.state || !this.state.paused) {
+            video.play().catch(function () { self.message('Tap to start'); });
+        }
+
+        clearInterval(this.mediaTimer);
+        this.mediaTimer = setInterval(function () { self.reportPosition(); }, POSITION_INTERVAL_MS);
+    };
+
+    /** The disc left the title: back to the menu stream, which kept its place. */
+    DvdMenuPlayer.prototype.stopMedia = function () {
+        this.onEvent('media off');
+        clearInterval(this.mediaTimer);
+        this.mediaTimer = 0;
+        this.media = null;
+        this.pendingSeek = null;
+        if (this.mediaHls) { this.mediaHls.destroy(); this.mediaHls = null; }
+        var video = this.mediaVideo;
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        video.classList.add('dvdm-off');
+        this.video.classList.remove('dvdm-off');
+        this.video.play().catch(function () {});
+        this.layout();
+    };
+
+    DvdMenuPlayer.prototype.reportPosition = function () {
+        var t = this.mediaTimeMs();
+        var video = this.mediaVideo;
+        if (t === null || !this.mediaReady) { return; }
+        if (video.ended || (this.media.durationMs > 0 && t >= this.media.durationMs - 250 && video.paused)) {
+            this.reportEnded();
+            return;
+        }
+        this.send({ action: 'position', timeMs: Math.round(t) });
+    };
+
+    DvdMenuPlayer.prototype.reportEnded = function () {
+        if (!this.media || this.mediaEnded === this.media.generation) { return; }
+        this.mediaEnded = this.media.generation;
+        this.onEvent('media ended at ' + Math.round(this.mediaTimeMs()) + ' ms');
+        this.send({ action: 'ended' });
+    };
+
+    /**
+     * Seeks the compressed title. Outside what its playlist has (before the start, or past what
+     * the server has made of the file so far) the server restarts the stream there.
+     */
+    DvdMenuPlayer.prototype.seekMedia = function (fileMs) {
+        var media = this.media;
+        var video = this.mediaVideo;
+        var target = Math.max(0, Math.min(fileMs, media.durationMs - 500));
+        var made = video.seekable.length ? media.offsetMs + video.seekable.end(video.seekable.length - 1) * 1000 : media.offsetMs;
+        if (target >= media.offsetMs && (target < made - 1000 || made >= media.durationMs - 1000)) {
+            this.mediaVideo.currentTime = (target - media.offsetMs) / 1000;
+            this.send({ action: 'position', timeMs: Math.round(target) });
+        } else {
+            this.pendingSeek = target;
+            this.seekAt = Date.now();
+            this.seekFlushBase = Infinity;
+            this.send({ action: 'seek', timeMs: Math.round(target) });
+        }
+        this.tick();
+    };
+
+    /** Chapter skip inside a compressed title, from the file's chapter list. */
+    DvdMenuPlayer.prototype.skipMedia = function (forward) {
+        var t = this.mediaTimeMs();
+        var starts = ((this.state && this.state.chapters) || []).map(function (c) { return c.startMs; });
+        var target = null;
+        starts.forEach(function (s) {
+            if (forward && s > t + 1000 && target === null) { target = s; }
+            if (!forward && s < t - 3000) { target = s; }
+        });
+        if (target === null && !forward) { target = 0; }
+        if (target !== null) { this.seekMedia(target); }
+    };
+
+    DvdMenuPlayer.prototype.activeVideo = function () {
+        return this.media ? this.mediaVideo : this.video;
+    };
+
     // ------------------------------------------------------------------- input
 
     DvdMenuPlayer.prototype.send = function (input) {
@@ -550,10 +731,10 @@
         var paused = this.state && this.state.paused;
         if (paused) {
             this.send({ action: 'play' });
-            this.video.play().catch(function () {});
+            this.activeVideo().play().catch(function () {});
         } else {
             this.send({ action: 'pause' });
-            this.video.pause();
+            this.activeVideo().pause();
         }
     };
 
@@ -570,6 +751,11 @@
     DvdMenuPlayer.prototype.currentTimeMs = function () {
         var state = this.state;
         if (!state || state.domain !== 'title') { return null; }
+
+        if (this.media) {
+            if (this.pendingSeek !== null && Date.now() - this.seekAt < 6000) { return this.pendingSeek; }
+            return Math.max(0, Math.min(this.mediaTimeMs(), this.media.durationMs));
+        }
 
         if (this.pendingSeek !== null) {
             var arrived = state.flushCc > this.seekFlushBase && this.playingCc >= state.flushCc;
@@ -601,6 +787,10 @@
     DvdMenuPlayer.prototype.seekTo = function (timeMs) {
         var state = this.state;
         if (!state || !this.seekable) { return; }
+        if (this.media) {
+            this.seekMedia(timeMs);
+            return;
+        }
         // Stop a little short of the end so "seek to the end" still shows something.
         var target = Math.max(0, Math.min(timeMs, state.durationMs - 2000));
         this.pendingSeek = target;
@@ -667,6 +857,10 @@
         this.openList('Scenes', chapters.map(function (c) {
             return { label: 'Chapter ' + c.number, detail: formatTime(c.startMs), value: c.number, current: c.number === state.chapter };
         }), function (number) {
+            if (self.media) {
+                self.seekMedia(chapters[number - 1].startMs);
+                return;
+            }
             self.pendingSeek = chapters[number - 1].startMs;
             self.seekAt = Date.now();
             self.seekFlushBase = state.flushCc;
@@ -714,10 +908,16 @@
     };
 
     DvdMenuPlayer.prototype.changeVolume = function (delta) {
-        var v = this.video;
-        v.muted = false;
-        v.volume = Math.max(0, Math.min(1, Math.round((v.volume + delta) * 10) / 10));
-        this.flash('Volume ' + Math.round(v.volume * 100) + '%');
+        var v = this.activeVideo();
+        var volume = Math.max(0, Math.min(1, Math.round((v.volume + delta) * 10) / 10));
+        [this.video, this.mediaVideo].forEach(function (x) { x.muted = false; x.volume = volume; });
+        this.flash('Volume ' + Math.round(volume * 100) + '%');
+    };
+
+    DvdMenuPlayer.prototype.toggleMute = function () {
+        var muted = !this.activeVideo().muted;
+        [this.video, this.mediaVideo].forEach(function (x) { x.muted = muted; });
+        this.flash(muted ? 'Muted' : 'Sound on');
     };
 
     /**
@@ -773,12 +973,11 @@
         } else if (key === 'f') {
             this.toggleFullscreen();
         } else if (key === 'm') {
-            this.video.muted = !this.video.muted;
-            this.flash(this.video.muted ? 'Muted' : 'Sound on');
+            this.toggleMute();
         } else if (key === 'PageUp' || key === 'MediaTrackNext') {
-            this.send({ action: 'next' });
+            if (this.media) { this.skipMedia(true); } else { this.send({ action: 'next' }); }
         } else if (key === 'PageDown' || key === 'MediaTrackPrevious') {
-            this.send({ action: 'prev' });
+            if (this.media) { this.skipMedia(false); } else { this.send({ action: 'prev' }); }
         } else if (inMenu && disc[key]) {
             this.send({ action: disc[key] });
         } else if (key === ' ' || key === 'k' || key === 'MediaPlayPause') {
@@ -844,15 +1043,18 @@
         clearTimeout(this.applyTimer);
         clearTimeout(this.flashTimer);
         clearInterval(this.clock);
+        clearInterval(this.mediaTimer);
         if (document.fullscreenElement === this.root) { try { document.exitFullscreen(); } catch (e) { /* ignore */ } }
         window.removeEventListener('keydown', this._onKey, true);
         window.removeEventListener('resize', this._onResize);
         if (this.hls) { this.hls.destroy(); }
-        if (this.video) {
-            this.video.pause();
-            this.video.removeAttribute('src');
-            this.video.load();
-        }
+        if (this.mediaHls) { this.mediaHls.destroy(); }
+        [this.video, this.mediaVideo].forEach(function (v) {
+            if (!v) { return; }
+            v.pause();
+            v.removeAttribute('src');
+            v.load();
+        });
         if (this.session) {
             fetch(this.url('Sessions/' + this.session.sessionId), { method: 'DELETE', keepalive: true })
                 .catch(function () {});

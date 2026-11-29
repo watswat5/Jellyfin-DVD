@@ -207,6 +207,22 @@ public static class LanguageCodes
     public static string ToIso6392(string? twoLetter)
         => Lookup(twoLetter) is { } entry ? entry.Iso6392 : "und";
 
+    /// <summary>ISO 639-2/B ("eng", "ger") back to ISO 639-1 ("en", "de"). Null when unknown or "und".</summary>
+    public static string? ToIso6391(string? threeLetter)
+    {
+        if (string.IsNullOrWhiteSpace(threeLetter))
+        {
+            return null;
+        }
+
+        return Reverse.Value.TryGetValue(threeLetter.Trim().ToLowerInvariant(), out var code) ? code : null;
+    }
+
+    private static readonly Lazy<FrozenDictionary<string, string>> Reverse = new(() =>
+        Table.Where(kv => kv.Key is not ("iw" or "ji" or "in" or "jw"))
+            .GroupBy(kv => kv.Value.Iso6392, StringComparer.Ordinal)
+            .ToFrozenDictionary(g => g.Key, g => g.First().Key, StringComparer.Ordinal));
+
     /// <summary>English display name ("English"), or null when unknown.</summary>
     public static string? DisplayName(string? twoLetter)
         => Lookup(twoLetter)?.Name;

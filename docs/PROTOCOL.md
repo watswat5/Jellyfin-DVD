@@ -116,6 +116,7 @@ for a change and then returns the current state anyway. Loop on it.
 | `position` | 0..1 through the current title; null/absent in menus. |
 | `ended` | The disc stopped; the session will not produce more video. |
 | `error` | A message for the viewer when the session failed. |
+| `media` | Converted discs only: the compressed file to play instead of the stream, or null/absent. See "Compressed titles". |
 
 Fields that are null may be **left out** entirely (Jellyfin's JSON settings do that). Ignore
 fields you do not know; new ones may be added within version 1.
@@ -138,11 +139,72 @@ Body `{ "action": "...", ... }`, answer 204. Input is applied in order.
 | `subtitle` | `stream`: a track `id`, 0 for off, -1 for "whatever the disc chose" | Show that subtitle track in the current title. |
 | `skip` | | Leave a still frame early. |
 | `pause` `play` | | Stop and restart the disc. Pause the player as well. |
+| `title` | `number` | Play that title of the disc from its start (a debugging jump; the disc's own menus are the normal way). |
+| `position` | `timeMs` | Only while `media` is set: where the player is in the file. Send it about once a second, and after a seek. |
+| `ended` | | Only while `media` is set: the player reached the end of the file. |
 
 Unknown actions are ignored.
 
 ### `DELETE Sessions/{id}`
 Ends the session and removes its files. Call it when the viewer leaves.
+
+## Compressed titles
+
+A disc converted by `dvdmenus-convert compress` keeps its menus and navigation, but its titles are
+compressed files (AV1 or H.264 in Matroska). While the disc plays such a title, the state has a
+`media` object, and the client plays that file **instead of** the stream:
+
+```json
+"media": {
+  "url": "Media/abc/stream.m3u8?g=2",
+  "generation": 2,
+  "startMs": 0,
+  "offsetMs": 0,
+  "durationMs": 41257,
+  "codec": "av1",
+  "audio": [ { "id": 1, "lang": "en", "title": "English (AC-3 2.0)", "default": true, "forced": false } ],
+  "subtitles": [ { "id": 1, "lang": "en", "title": "English", "default": false, "forced": false } ],
+  "audioTrack": 1,
+  "subtitleTrack": 0,
+  "vts": 8,
+  "pgc": 1
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `url` | The file as an HLS playlist (fMP4 segments), relative to the API root like `streamPath`. Hosts serve it their own way; the test viewer serves `Media/{id}/stream.m3u8`. |
+| `generation` | Changes when the server restarts the file's stream (another start time, audio track or subtitles). A new generation means: load the new `url`. |
+| `startMs` | File time to start playing at. |
+| `offsetMs` | File time at the playlist's time 0. The stream starts on a key frame, so this can be a little before `startMs`. **File time = `offsetMs` + player time.** |
+| `durationMs`, `codec` | The file's length and video codec. |
+| `audio`, `subtitles` | The file's tracks as the converter labelled them; `audioTrack` / `subtitleTrack` say which are in the stream (subtitle 0: none). |
+| `vts`, `pgc` | The title set and program chain the file holds (for debugging). |
+
+While `media` is set, `chapters`, `durationMs`, `audioTracks`/`audio` and `subtitles`/`subtitle`
+describe the file, in file time; `title` and `chapter` are still the disc's, kept right by the
+server. The menu stream gets no new segments meanwhile.
+
+The client:
+
+1. **Switches** to the file when `media` appears (a second video element is the simplest: the
+   menu stream stays loaded and paused) and starts at `startMs`. Apply such states at once; `cc`
+   does not apply to them.
+2. **Reports** `position` (file time, ms) about once a second and after every seek, and `ended`
+   once at the end of the file. The server keeps the disc's virtual machine at the matching
+   navigation pack, so chapter numbers and the disc's cell commands stay right, and after `ended`
+   it lets the disc finish the title, which usually takes it back to a menu.
+3. **Seeks** and skips chapters in the file itself (with the file's `chapters`). To go before
+   `offsetMs` it sends `seek` with a file time instead; the server answers with a new generation.
+   `audio` and `subtitle` inputs take the file's track ids and also give a new generation. DVD
+   subtitles cannot be copied into the stream, so with a subtitle track the server draws them into
+   the picture.
+4. **Switches back** to the menu stream as soon as `media` is null: the disc left the title (its
+   end, or a menu key). A `flushCc` comes with it, so the stale tail of the stream is skipped as
+   after any jump.
+
+Clients that ignore `media` see the title as a stretch of the stream with no new segments; they
+should not be offered converted discs. The web client handles all of this in `DvdMenuPlayer`.
 
 ## Subtitles
 

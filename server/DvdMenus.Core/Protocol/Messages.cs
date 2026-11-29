@@ -191,13 +191,103 @@ public sealed class SessionState
 
     [JsonPropertyName("error")]
     public string? Error { get; init; }
+
+    /// <summary>
+    /// Set while the disc plays a title that has a compressed file (converted discs only): the
+    /// client plays that file instead of the menu stream. Null otherwise. While it is set,
+    /// <see cref="Chapters"/>, <see cref="DurationMs"/>, <see cref="AudioTracks"/> and
+    /// <see cref="Subtitles"/> describe the file, in file time.
+    /// </summary>
+    [JsonPropertyName("media")]
+    public MediaHandoff? Media { get; init; }
+}
+
+/// <summary>A compressed title for the client to play in place of the menu stream.</summary>
+public sealed class MediaHandoff
+{
+    /// <summary>
+    /// The file as an HLS playlist, relative to the DvdMenus API root like
+    /// <see cref="SessionCreated.StreamPath"/>. A new URL (a new generation) means the server
+    /// restarted the stream, for another audio track, subtitles or a start time: load it.
+    /// </summary>
+    [JsonPropertyName("url")]
+    public string Url { get; init; } = string.Empty;
+
+    /// <summary>Changes whenever <see cref="Url"/> does.</summary>
+    [JsonPropertyName("generation")]
+    public int Generation { get; init; }
+
+    /// <summary>File time (ms) to start playing at.</summary>
+    [JsonPropertyName("startMs")]
+    public long StartMs { get; init; }
+
+    /// <summary>
+    /// File time (ms) at the start of the playlist (player time 0). The stream starts on a key
+    /// frame, so this is at or a little before <see cref="StartMs"/>. File time = offsetMs +
+    /// player time.
+    /// </summary>
+    [JsonPropertyName("offsetMs")]
+    public long OffsetMs { get; init; }
+
+    /// <summary>Length of the file.</summary>
+    [JsonPropertyName("durationMs")]
+    public long DurationMs { get; init; }
+
+    /// <summary>Video codec of the file as ffprobe names it: "av1", "h264", "mpeg2video".</summary>
+    [JsonPropertyName("codec")]
+    public string Codec { get; init; } = string.Empty;
+
+    /// <summary>The file's audio tracks; <see cref="AudioTrack.Id"/> is 1-based in file order.</summary>
+    [JsonPropertyName("audio")]
+    public IReadOnlyList<MediaTrack> Audio { get; init; } = [];
+
+    /// <summary>The file's subtitle tracks; <see cref="SubtitleTrack.Id"/> is 1-based in file order.</summary>
+    [JsonPropertyName("subtitles")]
+    public IReadOnlyList<MediaTrack> Subtitles { get; init; } = [];
+
+    /// <summary>Id of the audio track the stream carries.</summary>
+    [JsonPropertyName("audioTrack")]
+    public int AudioTrack { get; init; }
+
+    /// <summary>Id of the subtitle track burned into the stream, 0 for none.</summary>
+    [JsonPropertyName("subtitleTrack")]
+    public int SubtitleTrack { get; init; }
+
+    /// <summary>Title set and program chain the file holds (for debugging).</summary>
+    [JsonPropertyName("vts")]
+    public int Vts { get; init; }
+
+    [JsonPropertyName("pgc")]
+    public int Pgc { get; init; }
+}
+
+/// <summary>A track of a compressed file, labelled as index.json labels it.</summary>
+public sealed class MediaTrack
+{
+    /// <summary>1-based, in file order.</summary>
+    [JsonPropertyName("id")]
+    public int Id { get; init; }
+
+    /// <summary>ISO 639-1 when there is one, otherwise ISO 639-2.</summary>
+    [JsonPropertyName("lang")]
+    public string? Lang { get; init; }
+
+    [JsonPropertyName("title")]
+    public string Title { get; init; } = string.Empty;
+
+    [JsonPropertyName("default")]
+    public bool Default { get; init; }
+
+    [JsonPropertyName("forced")]
+    public bool Forced { get; init; }
 }
 
 public sealed class InputMessage
 {
     /// <summary>
     /// up, down, left, right, ok, button, pointer, menu, back, next, prev, seek, pause, play, skip,
-    /// subtitle, audio, chapter.
+    /// subtitle, audio, chapter, title; while a compressed file plays (<see cref="SessionState.Media"/>)
+    /// also position and ended.
     /// </summary>
     [JsonPropertyName("action")]
     public string Action { get; set; } = string.Empty;
@@ -221,11 +311,14 @@ public sealed class InputMessage
     [JsonPropertyName("menu")]
     public string? Menu { get; set; }
 
-    /// <summary>For "seek": milliseconds into the current title. Preferred over "fraction".</summary>
+    /// <summary>
+    /// For "seek": milliseconds into the current title (into the file while media plays).
+    /// Preferred over "fraction". For "position": where the media player is, in file time.
+    /// </summary>
     [JsonPropertyName("timeMs")]
     public long? TimeMs { get; set; }
 
-    /// <summary>For "chapter": the chapter number of the current title to play.</summary>
+    /// <summary>For "chapter": the chapter number of the current title to play. For "title": the title to play from its start.</summary>
     [JsonPropertyName("number")]
     public int? Number { get; set; }
 
