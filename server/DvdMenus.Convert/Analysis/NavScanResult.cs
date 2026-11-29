@@ -11,6 +11,12 @@ public sealed class NavScanResult
     /// <summary>True if any NAV pack in the title video has highlight information and buttons.</summary>
     public required bool HasButtons { get; init; }
 
+    /// <summary>Sectors of the NAV packs that have highlight information and buttons, in sector order.</summary>
+    public IReadOnlyList<int> ButtonSectors { get; init; } = [];
+
+    /// <summary>Per stream id: the number of 2048-byte packs of that stream (sizes for estimates).</summary>
+    public IReadOnlyDictionary<int, long> PackCounts { get; init; } = new Dictionary<int, long>();
+
     /// <summary>Per subpicture stream id (0x20-0x3F): display commands seen.</summary>
     public required IReadOnlyDictionary<int, SubtitleStreamStats> Subtitles { get; init; }
 
