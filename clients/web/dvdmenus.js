@@ -317,6 +317,12 @@
         mediaVideo.addEventListener('seeked', function () { self.reportPosition(); });
         mediaVideo.addEventListener('playing', function () { if (self.media) { self.mediaReady = true; } });
         window.addEventListener('resize', this._onResize);
+        // The player's own box can change size without the window doing so (an embedding
+        // page's panels, a phone rotating), so watch it directly.
+        if (window.ResizeObserver) {
+            this._resizeObserver = new ResizeObserver(this._onResize);
+            this._resizeObserver.observe(root);
+        }
         if (this.keys) { window.addEventListener('keydown', this._onKey, true); }
         this.clock = setInterval(function () { self.tick(); }, 500);
 
@@ -567,8 +573,9 @@
     DvdMenuPlayer.prototype.pointToFrame = function (clientX, clientY) {
         var r = this.pictureRect;
         if (!r) { return null; }
-        var x = (clientX - r.left) / r.width;
-        var y = (clientY - r.top) / r.height;
+        var box = this.root.getBoundingClientRect(); // pictureRect is relative to the root
+        var x = (clientX - box.left - r.left) / r.width;
+        var y = (clientY - box.top - r.top) / r.height;
         return (x < 0 || x > 1 || y < 0 || y > 1) ? null : { x: x, y: y };
     };
 
@@ -1047,6 +1054,7 @@
         if (document.fullscreenElement === this.root) { try { document.exitFullscreen(); } catch (e) { /* ignore */ } }
         window.removeEventListener('keydown', this._onKey, true);
         window.removeEventListener('resize', this._onResize);
+        if (this._resizeObserver) { this._resizeObserver.disconnect(); this._resizeObserver = null; }
         if (this.hls) { this.hls.destroy(); }
         if (this.mediaHls) { this.mediaHls.destroy(); }
         [this.video, this.mediaVideo].forEach(function (v) {

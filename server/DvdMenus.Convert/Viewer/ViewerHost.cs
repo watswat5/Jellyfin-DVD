@@ -16,7 +16,7 @@ public sealed record ViewerOptions(string Folder, string? Source);
 
 /// <summary>
 /// The test viewer's web server: the DVD Menus protocol, the compressed titles' streams and the
-/// viewer page, on 127.0.0.1 only. Built like DvdMenus.DevServer.
+/// viewer page, on 127.0.0.1 unless the caller names another address. Built like DvdMenus.DevServer.
 /// </summary>
 public static class ViewerHost
 {
@@ -28,9 +28,13 @@ public static class ViewerHost
     /// the application's URLs once started.
     /// </summary>
     public static WebApplication Build(ViewerOptions viewer, int port, string ffmpeg, bool verbose)
+        => Build(viewer, IPAddress.Loopback, port, ffmpeg, verbose);
+
+    /// <summary>Builds the server, listening on <paramref name="host"/>.</summary>
+    public static WebApplication Build(ViewerOptions viewer, IPAddress host, int port, string ffmpeg, bool verbose)
     {
         var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, port));
+        builder.WebHost.ConfigureKestrel(k => k.Listen(host, port));
         builder.Logging.ClearProviders();
         builder.Logging.AddSimpleConsole(o => o.SingleLine = true);
         builder.Logging.SetMinimumLevel(verbose ? LogLevel.Debug : LogLevel.Warning);

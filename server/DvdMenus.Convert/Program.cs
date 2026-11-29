@@ -22,7 +22,7 @@ public static class Program
                                     [--grain auto|off|n] [--languages en,fr] [--jobs n] [--work dir]
                                     [--keep-work] [--dry-run] [--ffmpeg path] [--titles vts01-pgc02,...] [--json]
           dvdmenus-convert verify   <out folder> [--source src] [--ffmpeg path] [--json]
-          dvdmenus-convert view     <out folder> [--source src] [--port n]
+          dvdmenus-convert view     <out folder> [--source src] [--host addr] [--port n] [--no-browser]
         """;
 
     public static async Task<int> Main(string[] args)
