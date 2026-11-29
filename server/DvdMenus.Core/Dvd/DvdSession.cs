@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
+using DvdMenus.Core.Disc;
+using DvdMenus.Core.Disc.Ifo;
 using DvdMenus.Core.Native;
 using DvdMenus.Core.Protocol;
 using DvdMenus.Core.Streaming;
@@ -17,6 +20,13 @@ namespace DvdMenus.Core.Dvd;
 ///  - the VM shows a still (ffmpeg must flush so the frame becomes visible), or
 ///  - the viewer jumps (button press, menu call, chapter skip): the run is killed and the
 ///    state's flushCc tells clients to skip straight to the new content.
+///
+/// A converted folder (dvdmenus/index.json) is played through a <see cref="VirtualDisc"/>. When
+/// the VM enters a title that has a compressed file, the session hands the file to the client
+/// (<see cref="SessionState.Media"/>), stops encoding and holds the pump; the
+/// <see cref="ConvertedTitleFollower"/> then keeps the VM at the client's position, and when the
+/// VM leaves the title (usually through its post-commands, after the client reports the end) live
+/// encoding resumes.
 /// </summary>
 public sealed class DvdSession : IDisposable
 {
@@ -27,7 +37,12 @@ public sealed class DvdSession : IDisposable
 
     private static ReadOnlySpan<byte> SequenceHeader => [0x00, 0x00, 0x01, 0xB3];
 
+    private const int MaxEvents = 400;
+
     private readonly DvdVm _vm;
+    private readonly VirtualDisc? _disc;
+    private readonly ConvertedTitleFollower? _follower;
+    private readonly ConcurrentQueue<string> _events = new();
     private readonly DvdSessionOptions _options;
     private readonly ILogger _log;
     private readonly HlsRegistry _hls;
@@ -82,6 +97,24 @@ public sealed class DvdSession : IDisposable
     private (int Width, int Height) _resolution = (720, 480);
     private readonly Stopwatch _clock = Stopwatch.StartNew();
 
+    // Converted discs (pump thread, except where noted).
+    private int _vts;                     // title set the VM is in (from VTS_CHANGE)
+    private int _cell;                    // cell the VM is in (from CELL_CHANGE)
+    private uint _lastPtm;                // VOBU start PTM of the last NAV pack
+    private long _lastSector = -1;        // sector of the last NAV pack
+    private (ConvertedTitle Title, int Pgc)? _pendingMedia; // entered a chain with a file; hand it over at the next NAV pack
+    private volatile FileHls? _media;     // read by request threads
+    private MediaHandoff? _handoff;
+    private int _mediaGeneration;
+    private int _mediaAudio;              // 1-based track of the file being streamed
+    private int _mediaSubtitle;           // 1-based track drawn in, 0 none
+    private string _mediaCodec = string.Empty;
+    private IReadOnlyList<string> _mediaAudioCodecs = [];
+    private long _positionAtMs = -1;      // _clock time of the last position report
+    private long _lastInputMs = -1;       // _clock time of the last input that may move the VM
+    private long _endedAtMs = -1;         // _clock time of the "ended" input
+    private DebugSnapshot _debug = new();
+
     // Published state.
     private SessionState _state = new();
     private string _signature = string.Empty;
@@ -98,11 +131,27 @@ public sealed class DvdSession : IDisposable
 
         try
         {
-            _vm = new DvdVm(path, options.MenuLanguage, options.AudioLanguage);
+            if (ConvertedDisc.IsConvertedFolder(path))
+            {
+                _disc = new VirtualDisc(path);
+                _vm = DvdVm.OpenStream(_disc, options.MenuLanguage, options.AudioLanguage);
+                _follower = new ConvertedTitleFollower(_disc.Index, path);
+                Note("opened converted folder " + path);
+            }
+            else
+            {
+                _vm = new DvdVm(path, options.MenuLanguage, options.AudioLanguage);
+            }
         }
-        catch
+        catch (Exception ex)
         {
+            _disc?.Dispose();
             TryDeleteDirectory();
+            if (ex is InvalidDataException)
+            {
+                throw new InvalidOperationException(ex.Message, ex);
+            }
+
             throw;
         }
 
@@ -180,6 +229,45 @@ public sealed class DvdSession : IDisposable
         return _hls.ResolveSegment(file);
     }
 
+    /// <summary>True when the session plays a converted folder.</summary>
+    public bool IsConverted => _follower is not null;
+
+    /// <summary>
+    /// The playlist of the compressed title being played (<see cref="SessionState.Media"/>), or
+    /// null when none is. <paramref name="generation"/> asks for a particular stream; null means
+    /// the current one.
+    /// </summary>
+    public async Task<string?> GetMediaPlaylistAsync(int? generation, CancellationToken cancellationToken)
+    {
+        Touch();
+        var media = _media;
+        if (media is null || (generation is int g && g != media.Generation))
+        {
+            return null;
+        }
+
+        return await media.GetPlaylistAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Full path of a segment (or init segment) of the current compressed stream, or null.</summary>
+    public string? ResolveMediaFile(string file)
+    {
+        Touch();
+        return _media?.ResolveFile(file);
+    }
+
+    /// <summary>What the VM and the follower are doing, for a debug view. Refreshed with every state.</summary>
+    public DebugSnapshot Debug
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _debug with { Events = [.. _events] };
+            }
+        }
+    }
+
     public void Dispose()
     {
         if (_stop)
@@ -195,7 +283,9 @@ public sealed class DvdSession : IDisposable
         }
 
         _run?.Dispose();
+        _media?.Dispose();
         _vm.Dispose();
+        _disc?.Dispose();
         _wake.Dispose();
         TryDeleteDirectory();
     }
@@ -213,6 +303,11 @@ public sealed class DvdSession : IDisposable
                 if (_paused)
                 {
                     _wake.WaitOne(250);
+                    continue;
+                }
+
+                if (Following && !FollowStep())
+                {
                     continue;
                 }
 
@@ -240,16 +335,35 @@ public sealed class DvdSession : IDisposable
                         OnNavPacket(len);
                         break;
                     case LibDvdNav.EventStillFrame:
+                        if (Following)
+                        {
+                            _vm.StillSkip(); // the file has the picture; the VM only has to get past it
+                            break;
+                        }
+
                         OnStill(BitConverter.ToInt32(_block, 0));
                         break;
                     case LibDvdNav.EventWait:
                         _vm.WaitSkip();
                         break;
                     case LibDvdNav.EventHopChannel:
+                        if (Following)
+                        {
+                            break; // our own seek; a jump elsewhere shows as a cell or title set change
+                        }
+
                         _jumpArmedNavs = 0;
                         FlushForJump();
                         break;
                     case LibDvdNav.EventVtsChange:
+                        _vts = BitConverter.ToInt32(_block, 8); // dvdnav_vts_change_event_t.new_vtsN
+                        _pendingMedia = null;
+                        if (Following)
+                        {
+                            LeaveMedia("title set change");
+                        }
+
+                        Note($"VTS change to {_vts} ({_vm.Domain})");
                         if (ConsumeJump())
                         {
                             FlushForJump();
@@ -266,6 +380,18 @@ public sealed class DvdSession : IDisposable
                         Publish();
                         break;
                     case LibDvdNav.EventCellChange:
+                        _cell = BitConverter.ToInt32(_block, 0); // dvdnav_cell_change_event_t.cellN
+                        if (Following && !InFollowedChain())
+                        {
+                            LeaveMedia("left the title's program chain");
+                        }
+
+                        if (Following)
+                        {
+                            Publish();
+                            break;
+                        }
+
                         if (ConsumeJump())
                         {
                             FlushForJump();
@@ -273,6 +399,7 @@ public sealed class DvdSession : IDisposable
 
                         ResolveSubtitle();
                         ResolveAudio();
+                        CheckForMedia();
 
                         Publish();
                         break;
@@ -290,6 +417,11 @@ public sealed class DvdSession : IDisposable
                         OnPaletteChange();
                         break;
                     case LibDvdNav.EventStop:
+                        if (Following)
+                        {
+                            LeaveMedia("disc stopped");
+                        }
+
                         EndRun(kill: false, stillOnly: false);
                         _ended = true;
                         break;
@@ -310,6 +442,8 @@ public sealed class DvdSession : IDisposable
             {
                 _run?.Kill();
                 _hls.EndRun();
+                _media?.Dispose();
+                _media = null;
             }
             catch (Exception ex)
             {
@@ -326,6 +460,11 @@ public sealed class DvdSession : IDisposable
 
     private void OnBlock(int len)
     {
+        if (Following)
+        {
+            return; // padding on a converted disc: the client plays the file
+        }
+
         var (kind, key) = PsBlock.Classify(_block.AsSpan(0, len));
         if (kind != PsBlockKind.Video && kind != PsBlockKind.Audio && kind != PsBlockKind.Subpicture)
         {
@@ -397,6 +536,33 @@ public sealed class DvdSession : IDisposable
 
     private void OnNavPacket(int len)
     {
+        if (_follower is not null)
+        {
+            var parsed = NavPacket.TryParse(_block.AsSpan(0, len));
+            if (parsed is not null)
+            {
+                _lastSector = parsed.Sector;
+                _lastPtm = parsed.VobuStartPtm;
+            }
+
+            if (_pendingMedia is { } pending && parsed is not null)
+            {
+                _pendingMedia = null;
+                EnterMedia(pending.Title, pending.Pgc, parsed.Sector);
+            }
+
+            if (Following)
+            {
+                if (parsed is not null)
+                {
+                    _follower.OnNav(parsed.Sector);
+                }
+
+                Publish();
+                return;
+            }
+        }
+
         // A VOBU that brought audio but no video: the disc shows a picture and plays on (a menu
         // over music, a slideshow). The run holds its last frame from here; see RunSettings.SplitVideo.
         if (_run is { HasVideo: true, VideoEnded: false } run && run.Settings.SplitVideo && _vobuAudio && !_vobuVideo)
@@ -978,9 +1144,25 @@ public sealed class DvdSession : IDisposable
         bool mayJump = action is "ok" or "menu" or "back" or "next" or "prev" or "seek" or "skip" or "chapter"
             || (action is "button" && (input.Activate ?? true))
             || (action is "pointer" && (input.Activate ?? false));
+        if (Following && ApplyToMedia(action, input))
+        {
+            return;
+        }
+
+        if (action is "position" or "ended")
+        {
+            return; // no compressed file is playing (any more): nothing to follow
+        }
+
         if (mayJump)
         {
             _jumpArmedNavs = 2;
+            _lastInputMs = _clock.ElapsedMilliseconds;
+        }
+
+        if (_follower is not null)
+        {
+            Note("input " + action);
         }
 
         _log.LogTrace("DVD session {Id}: input {Action}", Id, action);
@@ -1098,6 +1280,287 @@ public sealed class DvdSession : IDisposable
         }
     }
 
+    // ------------------------------------------------------- converted titles
+
+    private bool Following => _follower is { Active: true };
+
+    /// <summary>
+    /// One step of following the client while a compressed file plays. Returns true when the
+    /// pump should read the next block, false when it held or seeked instead.
+    /// </summary>
+    private bool FollowStep()
+    {
+        var step = _follower!.NextStep();
+        switch (step.Action)
+        {
+            case FollowAction.Read:
+                return true;
+            case FollowAction.Seek:
+                bool ok = _vm.SeekPgcSector(step.PgcOffset);
+                Note($"seek VM to PGC sector {step.PgcOffset} (file {_follower.TargetMs} ms): {(ok ? "ok" : "failed: " + _vm.LastError)}");
+                if (!ok)
+                {
+                    return true; // read on instead
+                }
+
+                return false;
+            default:
+                Publish();
+                _wake.WaitOne(250);
+                return false;
+        }
+    }
+
+    /// <summary>Still in the program chain whose file is playing.</summary>
+    private bool InFollowedChain()
+    {
+        if (_vm.Domain != DvdDomain.Title || _vts != _follower!.Vts)
+        {
+            return false;
+        }
+
+        return _vm.CurrentProgram().Pgc == _follower.Pgc;
+    }
+
+    /// <summary>On entering a cell of title video: does its chain have a compressed file?</summary>
+    private void CheckForMedia()
+    {
+        _pendingMedia = null;
+        if (_follower is null || _vm.Domain != DvdDomain.Title)
+        {
+            return;
+        }
+
+        int pgc = _vm.CurrentProgram().Pgc;
+        if (pgc > 0 && _follower.Find(_vts, pgc) is { } title)
+        {
+            _pendingMedia = (title, pgc);
+        }
+    }
+
+    private void EnterMedia(ConvertedTitle title, int pgc, long sector)
+    {
+        var follower = _follower!;
+        EndRun(kill: true, stillOnly: false);
+        _awaitingNextRun = true;
+        _ccTimeMs = null;
+        _buttons = [];
+        _highlighted = 0;
+        _jumpArmedNavs = 0;
+
+        follower.Enter(title, _vts, pgc, sector);
+        if (!follower.Active)
+        {
+            return;
+        }
+
+        // Start with the tracks the disc chose, as a player would.
+        _mediaAudio = 0;
+        int audio = _vm.ActiveAudioStream;
+        for (int i = 0; i < title.Audio.Count; i++)
+        {
+            if (TrackId(title.Audio[i].Id) is int id && (id & 0x07) == audio)
+            {
+                _mediaAudio = i + 1;
+            }
+        }
+
+        if (_mediaAudio == 0 && title.Audio.Count > 0)
+        {
+            int preferred = title.Audio.FindIndex(t => t.Default);
+            _mediaAudio = (preferred < 0 ? 0 : preferred) + 1;
+        }
+
+        _mediaSubtitle = 0;
+        if (_vm.ActiveSubpicture is { ForcedOnly: false } sp)
+        {
+            int index = title.Subtitles.FindIndex(t => TrackId(t.Id) == 0x20 + sp.Physical);
+            _mediaSubtitle = index + 1;
+        }
+
+        string waited = _lastInputMs >= 0 ? $", {_clock.ElapsedMilliseconds - _lastInputMs} ms after the input" : string.Empty;
+        Note($"media: VTS {_vts} PGC {pgc} -> {title.File} from {follower.StartMs} ms (cell {_cell}, sector {sector}){waited}");
+        if (!StartMediaStream(follower.StartMs))
+        {
+            follower.Leave();
+            _handoff = null;
+        }
+
+        Publish();
+    }
+
+    /// <summary>(Re)starts the file's stream at <paramref name="fileMs"/> with the chosen tracks.</summary>
+    private bool StartMediaStream(long fileMs)
+    {
+        var follower = _follower!;
+        var title = follower.Title!;
+        _media?.Dispose();
+        _media = null;
+        try
+        {
+            string file = follower.FilePath!;
+            var info = FileHls.Probe(_options.FfmpegPath, file);
+            _mediaCodec = info.VideoCodec;
+            _mediaAudioCodecs = info.AudioCodecs;
+            int generation = ++_mediaGeneration;
+            int? subtitle = _mediaSubtitle > 0 ? _mediaSubtitle - 1 : null;
+            var media = FileHls.Start(_options.FfmpegPath, file, Path.Combine(_directory, "media"), generation, fileMs, _mediaAudio - 1, subtitle, _log);
+            _media = media;
+            _handoff = new MediaHandoff
+            {
+                Url = $"Media/{Id}/stream.m3u8?g={generation}",
+                Generation = generation,
+                StartMs = fileMs,
+                OffsetMs = media.OffsetMs,
+                DurationMs = follower.DurationMs,
+                Codec = info.VideoCodec,
+                Audio = title.Audio.Select((t, i) => ToMediaTrack(t, i)).ToList(),
+                Subtitles = title.Subtitles.Select((t, i) => ToMediaTrack(t, i)).ToList(),
+                AudioTrack = _mediaAudio,
+                SubtitleTrack = _mediaSubtitle,
+                Vts = follower.Vts,
+                Pgc = follower.Pgc
+            };
+            follower.OnPosition(fileMs);
+            _positionAtMs = _clock.ElapsedMilliseconds;
+            Note($"media stream g{generation}: from {fileMs} ms (playlist at {media.OffsetMs} ms), audio {_mediaAudio}, subtitle {_mediaSubtitle}, {info.VideoCodec}");
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException or KeyNotFoundException)
+        {
+            _log.LogError(ex, "DVD session {Id}: could not stream {File}", Id, title.File);
+            Note("media failed: " + ex.Message);
+            _error = $"Could not play {title.File}: {ex.Message}";
+            return false;
+        }
+    }
+
+    /// <summary>Back to the disc's own video: the VM left the title whose file was playing.</summary>
+    private void LeaveMedia(string why)
+    {
+        string after = _endedAtMs >= 0 ? $", {_clock.ElapsedMilliseconds - _endedAtMs} ms after ended" : string.Empty;
+        Note($"media off: {why}{after}");
+        _follower!.Leave();
+        _media?.Dispose();
+        _media = null;
+        _handoff = null;
+        _pendingMedia = null;
+        _endedAtMs = -1;
+        _awaitingNextRun = true;
+        _ccTimeMs = null;
+        _lastVobuEndPtm = null;
+        _flushCc = _hls.NextCc; // the menu stream's buffered tail is stale
+        _buttons = [];
+        _highlighted = 0;
+        Publish();
+    }
+
+    /// <summary>Inputs while a compressed file plays. Returns false for those the VM itself takes (menus, buttons).</summary>
+    private bool ApplyToMedia(string action, InputMessage input)
+    {
+        var follower = _follower!;
+        var title = follower.Title!;
+        long now = follower.PositionMs;
+        switch (action)
+        {
+            case "position":
+                if (input.TimeMs is long t)
+                {
+                    follower.OnPosition(t);
+                    _positionAtMs = _clock.ElapsedMilliseconds;
+                }
+
+                return true;
+            case "ended":
+                Note($"ended at {now} ms");
+                _endedAtMs = _clock.ElapsedMilliseconds;
+                follower.OnEnded();
+                return true;
+            case "seek":
+                long? target = input.TimeMs ?? (input.Fraction is double f ? (long)(f * follower.DurationMs) : null);
+                if (target is long seek)
+                {
+                    Note($"seek in the file to {seek} ms");
+                    StartMediaStream(Math.Clamp(seek, 0, follower.DurationMs));
+                }
+
+                return true;
+            case "chapter" or "next" or "prev":
+                var chapters = title.Chapters;
+                long? chapter = action switch
+                {
+                    "chapter" when input.Number is int n && n >= 1 && n <= chapters.Count => chapters[n - 1],
+                    "next" => chapters.Where(c => c > now + 1000).Select(c => (long?)c).FirstOrDefault(),
+                    "prev" => chapters.Where(c => c < now - 3000).Select(c => (long?)c).LastOrDefault() ?? 0,
+                    _ => null
+                };
+                if (chapter is long start)
+                {
+                    Note($"{action}: file {start} ms");
+                    StartMediaStream(start);
+                }
+
+                return true;
+            case "audio":
+                if (input.Stream is int audio)
+                {
+                    int pick = audio >= 1 && audio <= title.Audio.Count ? audio : Math.Max(1, _handoff?.AudioTrack ?? 1);
+                    if (pick != _mediaAudio)
+                    {
+                        _mediaAudio = pick;
+                        StartMediaStream(now);
+                    }
+                }
+
+                return true;
+            case "subtitle":
+                if (input.Stream is int stream)
+                {
+                    int pick = stream >= 1 && stream <= title.Subtitles.Count ? stream : 0;
+                    if (pick != _mediaSubtitle)
+                    {
+                        _mediaSubtitle = pick;
+                        StartMediaStream(now);
+                    }
+                }
+
+                return true;
+            case "skip":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static MediaTrack ToMediaTrack(ConvertedTrack track, int index) => new()
+    {
+        Id = index + 1,
+        Lang = LanguageCodes.ToIso6391(track.Lang) ?? (track.Lang == "und" ? null : track.Lang),
+        Title = track.Title,
+        Default = track.Default,
+        Forced = track.Forced
+    };
+
+    private static int? TrackId(string hex)
+        => hex.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+           && int.TryParse(hex.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int id) ? id : null;
+
+    /// <summary>Adds a line to the event log of converted sessions (shown by the viewer's debug panel).</summary>
+    private void Note(string text)
+    {
+        if (_follower is null && _disc is null)
+        {
+            return;
+        }
+
+        _events.Enqueue(string.Create(CultureInfo.InvariantCulture, $"{_clock.Elapsed.TotalSeconds,9:F3}  {text}"));
+        while (_events.Count > MaxEvents && _events.TryDequeue(out _))
+        {
+        }
+
+        _log.LogDebug("DVD session {Id}: {Event}", Id, text);
+    }
+
     // --------------------------------------------------------------- state
 
     private IReadOnlyList<ButtonRect> ToRects(IReadOnlyList<NavButton> buttons)
@@ -1145,14 +1608,41 @@ public sealed class DvdSession : IDisposable
             DescribeCurrentTitle(title);
         }
 
+        // While a compressed file plays, the title's details are the file's.
+        var handoff = Following ? _handoff : null;
+        var chapters = _chapters;
+        var durationMs = _durationMs;
+        var audioTracks = _audioTracks;
+        int audioShown = _audioShown;
+        var subtitleTracks = _subtitleTracks;
+        int subtitleShown = _subtitleShown;
+        long timeMs = _vm.CurrentTimeMs;
+        if (handoff is not null)
+        {
+            chapters = _follower!.Title!.Chapters.Select((start, i) => new Chapter { Number = i + 1, StartMs = start }).ToList();
+            durationMs = handoff.DurationMs;
+            audioTracks = handoff.Audio.Select(t => new AudioTrack
+            {
+                Id = t.Id,
+                Lang = t.Lang,
+                Format = t.Id - 1 < _mediaAudioCodecs.Count ? _mediaAudioCodecs[t.Id - 1] : null
+            }).ToList();
+            audioShown = _mediaAudio;
+            subtitleTracks = handoff.Subtitles.Select(t => new SubtitleTrack { Id = t.Id, Lang = t.Lang }).ToList();
+            subtitleShown = _mediaSubtitle;
+            timeMs = _follower.VmFileMs ?? _follower.PositionMs;
+            position = handoff.DurationMs > 0 ? Math.Round((double)_follower.PositionMs / handoff.DurationMs, 4) : null;
+        }
+
         // A still keeps showing the run that just ended; after a jump or a title-set change the
         // state describes content that has not been encoded yet.
         int cc = _awaitingNextRun ? _hls.NextCc : _currentCc;
         string buttonSig = string.Join(';', _buttons.Select(b => $"{b.Id}:{b.X}:{b.Y}:{b.W}:{b.H}"));
-        string subtitleSig = string.Join(',', _subtitleTracks.Select(t => $"{t.Id}{t.Lang}"));
-        string audioSig = string.Join(',', _audioTracks.Select(t => $"{t.Id}{t.Lang}"));
+        string subtitleSig = string.Join(',', subtitleTracks.Select(t => $"{t.Id}{t.Lang}"));
+        string audioSig = string.Join(',', audioTracks.Select(t => $"{t.Id}{t.Lang}"));
         string signature = $"{cc}|{_flushCc}|{domain}|{_inStill}|{_paused}|{title}|{chapter}|{_highlighted}|{_ended}|{_error}|{buttonSig}"
-            + $"|{_subtitleShown}|{subtitleSig}|{_audioShown}|{audioSig}|{(inTitle ? _describedTitle : 0)}|{(inTitle ? _ccTimeMs : null)}";
+            + $"|{subtitleShown}|{subtitleSig}|{audioShown}|{audioSig}|{(inTitle ? _describedTitle : 0)}|{(inTitle ? _ccTimeMs : null)}"
+            + $"|{handoff?.Generation}";
 
         lock (_stateLock)
         {
@@ -1170,18 +1660,24 @@ public sealed class DvdSession : IDisposable
                 Chapter = chapter,
                 Buttons = _buttons,
                 Highlighted = _highlighted,
-                Subtitles = inTitle ? _subtitleTracks : [],
-                Subtitle = inTitle ? _subtitleShown : 0,
-                AudioTracks = inTitle ? _audioTracks : [],
-                Audio = inTitle ? _audioShown : 0,
-                Chapters = inTitle ? _chapters : [],
-                DurationMs = inTitle ? _durationMs : null,
-                CcTimeMs = inTitle ? _ccTimeMs : null,
-                TimeMs = _vm.CurrentTimeMs,
+                Subtitles = inTitle ? subtitleTracks : [],
+                Subtitle = inTitle ? subtitleShown : 0,
+                AudioTracks = inTitle ? audioTracks : [],
+                Audio = inTitle ? audioShown : 0,
+                Chapters = inTitle ? chapters : [],
+                DurationMs = inTitle ? durationMs : null,
+                CcTimeMs = inTitle && handoff is null ? _ccTimeMs : null,
+                TimeMs = timeMs,
                 Position = position,
                 Ended = _ended,
-                Error = _error
+                Error = _error,
+                Media = handoff
             };
+
+            if (_follower is not null)
+            {
+                _debug = BuildDebug(domain, title, chapter);
+            }
 
             if (changed)
             {
@@ -1190,6 +1686,37 @@ public sealed class DvdSession : IDisposable
                 old.TrySetResult(true);
             }
         }
+    }
+
+    private DebugSnapshot BuildDebug(string domain, int title, int chapter)
+    {
+        var f = _follower!;
+        long? positionAge = _positionAtMs >= 0 ? _clock.ElapsedMilliseconds - _positionAtMs : null;
+        return new DebugSnapshot
+        {
+            Domain = domain,
+            Vts = _vts,
+            Pgc = _vm.Domain == DvdDomain.Title || _vm.Domain == DvdDomain.Menu ? _vm.CurrentProgram().Pgc : 0,
+            Cell = _cell,
+            Title = title,
+            Chapter = chapter,
+            Sector = _lastSector,
+            Ptm = _lastPtm,
+            VmTimeMs = _vm.CurrentTimeMs,
+            Source = f.Active ? "file" : "live",
+            File = f.Active ? f.Title!.File : null,
+            Generation = f.Active ? _mediaGeneration : 0,
+            OffsetMs = f.Active ? _handoff?.OffsetMs : null,
+            VmFileMs = f.Active ? f.VmFileMs : null,
+            TargetMs = f.Active ? f.TargetMs : null,
+            PositionMs = f.Active ? f.PositionMs : null,
+            PositionAgeMs = f.Active ? positionAge : null,
+            DriftMs = f.Active && f.VmFileMs is long vm ? vm - f.PositionMs : null,
+            Seeks = f.Seeks,
+            EndRequested = f.EndRequested,
+            Cc = _currentCc,
+            Run = _run?.Prefix
+        };
     }
 
     private static TaskCompletionSource<bool> NewSignal()
@@ -1212,4 +1739,77 @@ public sealed class DvdSession : IDisposable
         {
         }
     }
+}
+
+/// <summary>A converted session's VM and follower state, for the test viewer's debug panel.</summary>
+public sealed record DebugSnapshot
+{
+    /// <summary>"firstplay", "menu", "title" or "stopped".</summary>
+    public string Domain { get; init; } = string.Empty;
+
+    /// <summary>Title set the VM is in (0: video manager).</summary>
+    public int Vts { get; init; }
+
+    /// <summary>Program chain the VM plays.</summary>
+    public int Pgc { get; init; }
+
+    /// <summary>Cell of the chain.</summary>
+    public int Cell { get; init; }
+
+    /// <summary>Title number, as the disc counts them.</summary>
+    public int Title { get; init; }
+
+    /// <summary>Chapter (part of title).</summary>
+    public int Chapter { get; init; }
+
+    /// <summary>Sector of the last NAV pack, relative to its VOB set.</summary>
+    public long Sector { get; init; }
+
+    /// <summary>VOBU start PTM of the last NAV pack (90 kHz).</summary>
+    public uint Ptm { get; init; }
+
+    /// <summary>libdvdnav's time in the chain.</summary>
+    public long VmTimeMs { get; init; }
+
+    /// <summary>"live" (the menu stream) or "file" (a compressed title).</summary>
+    public string Source { get; init; } = "live";
+
+    /// <summary>The compressed file playing.</summary>
+    public string? File { get; init; }
+
+    /// <summary>Generation of the file's stream.</summary>
+    public int Generation { get; init; }
+
+    /// <summary>File time at player time 0.</summary>
+    public long? OffsetMs { get; init; }
+
+    /// <summary>File time of the VOBU the VM is in, from index.json's vobus.</summary>
+    public long? VmFileMs { get; init; }
+
+    /// <summary>File time of the VOBU the player is in.</summary>
+    public long? TargetMs { get; init; }
+
+    /// <summary>The player's last reported position.</summary>
+    public long? PositionMs { get; init; }
+
+    /// <summary>How long ago that report came.</summary>
+    public long? PositionAgeMs { get; init; }
+
+    /// <summary>VM time (from vobus) minus the reported position; within one VOBU when in step.</summary>
+    public long? DriftMs { get; init; }
+
+    /// <summary>Seeks the follower made in this title.</summary>
+    public int Seeks { get; init; }
+
+    /// <summary>The player reported the end; the VM runs out the chain.</summary>
+    public bool EndRequested { get; init; }
+
+    /// <summary>The live stream's current discontinuity sequence.</summary>
+    public int Cc { get; init; }
+
+    /// <summary>The live encoder run, if one is running.</summary>
+    public string? Run { get; init; }
+
+    /// <summary>The session's event log, oldest first.</summary>
+    public IReadOnlyList<string> Events { get; init; } = [];
 }
