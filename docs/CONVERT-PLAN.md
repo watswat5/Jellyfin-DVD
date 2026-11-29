@@ -1,7 +1,10 @@
 # Plan: compact discs that keep their menus
 
-Status: **a plan; nothing is built yet.** The code-level design, starting as a standalone program
-with a test viewer, is in [CONVERT-DESIGN.md](CONVERT-DESIGN.md).
+Status: **built, apart from the ripping page.** `dvdmenus-convert` (analyse, rip, compress,
+verify, view) works, the plugin plays compressed folders with their menus, and an original and its
+compressed copy show as one title. Not built yet: the DVD ripping page in Jellyfin's dashboard.
+The code-level design is in [CONVERT-DESIGN.md](CONVERT-DESIGN.md). This page is kept as the
+plan it was written as; where it and the code differ, the code and the README are current.
 
 ## Goal
 

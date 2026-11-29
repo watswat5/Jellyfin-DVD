@@ -55,6 +55,11 @@ implementation; a native client replaces the player and the input handling and k
 | `Streaming/HlsRegistry` | Stitches the segments of successive ffmpeg runs into one live playlist. |
 | `Dvd/DvdSessionManager` | Creates, finds, limits and reaps sessions. |
 | `Api/DvdMenusControllerBase` | The protocol's HTTP endpoints, shared by every host. |
+| `Disc/DvdSource`, `Disc/Ifo/*` | Reads a disc's files through libdvdread and parses its IFO files. |
+| `Disc/DiscIdentity`, `Disc/MainTitleTracks` | A disc's id, size, compression and main-film tracks, for the item page. |
+| `Disc/ConvertedDisc`, `Disc/VirtualDisc` | A compressed folder's index, and the original image rebuilt from it for libdvdnav. |
+| `Dvd/ConvertedTitleFollower` | Keeps the VM in step with a compressed file the client plays. |
+| `Streaming/FileHls` | Serves a compressed title's file as fMP4 HLS, copied, made on demand. |
 
 ### The pump
 
@@ -97,11 +102,37 @@ libdvdnav reports some viewer-caused jumps as a "hop" and others only as a cell 
 change, so the pump remembers that an input which can jump was just applied and treats the next
 such change as the viewer's.
 
+### Compressed discs
+
+A folder made by `dvdmenus-convert` keeps the IFO files and menu video byte for byte and replaces
+each title's video with one AV1 or H.264 file (`dvdmenus/*.mkv`, listed in `dvdmenus/index.json`).
+To play it:
+
+- `VirtualDisc` rebuilds the original image sector by sector from the kept files,
+  `filesystem.bin` (the image's filesystem sectors) and `nav.bin` (the titles' navigation packs),
+  with padding in place of the title video. libdvdnav opens it through `dvdnav_open_stream`, so the
+  disc's program runs unchanged. That needs libdvdnav 7, which the plugin bundles.
+- Menus are streamed by the pump as for any disc.
+- When the disc enters a title, the session publishes `media` in its state: the client plays the
+  title's file (served by `FileHls`) instead of the menu stream and reports its position.
+  `ConvertedTitleFollower` moves the VM along with it, so cell commands, chapter changes and the
+  end of the title happen as on the disc; when the disc leaves the title, `media` goes away and the
+  client switches back. See [PROTOCOL.md](PROTOCOL.md), "Compressed titles".
+
+The converter itself (`server/DvdMenus.Convert`: analyse, rip, compress, verify, view) is
+described in [CONVERT-DESIGN.md](CONVERT-DESIGN.md).
+
 ### Hosts
 
 `Jellyfin.Plugin.DvdMenus` adds what only Jellyfin knows: turning a library item into a path,
 checking that the signed-in user may see it, reading configuration, finding Jellyfin's ffmpeg, and
-registering the web script with the JavaScript Injector plugin when it is installed.
+registering the web script with the JavaScript Injector plugin when it is installed. Its `Library`
+folder adds:
+
+- `MergeIdenticalDiscsTask`: after each library scan, DVD items with the same disc id (the MD5 of
+  the IFO files, which compression keeps) become versions of one title, the original disc first.
+- `ConvertedFolderIgnoreRule`: keeps a compressed folder's `dvdmenus/` files out of the library.
+- `DiscCatalog`: disc identities, cached by path and modification time.
 
 `DvdMenus.DevServer` is a stand-in with the same endpoints that opens discs by path. Tests run
 against it, and the web player can be developed against it without a Jellyfin install.
@@ -112,7 +143,8 @@ against it, and the web player can be developed against it without a Jellyfin in
 
 - `DvdMenuPlayer`: a full-screen player that speaks the protocol. It knows nothing about Jellyfin.
 - Jellyfin glue: watches for item pages, asks `Items/{id}` whether the item is a DVD, and adds
-  the disc button.
+  the disc button, the line saying which copy it plays (following Jellyfin's Version picker), and
+  the disc's own audio and subtitle tracks in place of Jellyfin's pickers on disc-only titles.
 
 It is embedded in `DvdMenus.Core` and served from `DvdMenus/web/dvdmenus.js`, so there is nothing
 to copy into Jellyfin's web folder. The official Android and iOS apps display the web client, so

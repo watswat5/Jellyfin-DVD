@@ -1,13 +1,13 @@
 # Design: the disc compressor (standalone program)
 
-Status: **design; nothing is built yet.** This is the code-level companion to
-[CONVERT-PLAN.md](CONVERT-PLAN.md), which explains the idea and the user-facing feature. Here: the
-projects, classes and functions, organised as the code will be.
+Status: **built** as described here, including playback in the plugin (see
+[ARCHITECTURE.md](ARCHITECTURE.md), "Compressed discs"); the Jellyfin ripping page is not built
+yet. This is the code-level companion to [CONVERT-PLAN.md](CONVERT-PLAN.md), which explains the
+idea and the user-facing feature. Written before the code; where details differ, the code wins.
 
-For now the compressor is a **standalone command-line program**. It produces the converted folder
-(and can rip an exact ISO). Playing a converted folder with menus, the virtual disc reader, and
-the Jellyfin ripping page come later. They reuse the classes marked *(shared)* below, which live in
-`DvdMenus.Core` for that reason.
+The compressor is a **standalone command-line program**. It produces the converted folder
+(and can rip an exact ISO). Playback and the later ripping page reuse the classes marked
+*(shared)* below, which live in `DvdMenus.Core` for that reason.
 
 ## Commands
 

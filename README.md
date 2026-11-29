@@ -4,6 +4,11 @@ Play DVD backups (`.iso` images and `VIDEO_TS` folders) from your Jellyfin libra
 menus**: intros, animated menus, scene selection, extras. Discs sit in the same library, next to
 ordinary rips, and get one extra button on their item page.
 
+Discs can also be **compressed to around a seventh of their size and keep their menus**: the menus stay
+byte for byte, only the film and extras behind them are re-encoded (AV1 or H.264). A compressed
+copy and its original show up as one title in Jellyfin, with a picker for which copy to play. See
+[Compressed discs](#compressed-discs).
+
 ![The DVD menu button on a Jellyfin item page](docs/img/jellyfin-item-page.png)
 
 Status: **early but working** (v0.1). See [what works](#what-works-today) and
@@ -47,7 +52,7 @@ and checks that the plugin answers. Then:
 
 1. Open `http://<the machine's address>:8096` and finish Jellyfin's first-run setup.
 2. Add a Movies library and choose the folder `/media`.
-3. Open a DVD item and press the disc button next to Play.
+3. Open a DVD item and press the disc button.
 
 Without questions: `./install.sh --media /srv/media --port 8096`. Run it again after `git pull`
 to update. Settings and the library database live in `./data` and are kept.
@@ -55,7 +60,8 @@ to update. Settings and the library database live in `./data` and are kept.
 What the image contains ([docker/Dockerfile](docker/Dockerfile)):
 
 - the official `jellyfin/jellyfin` image, unchanged apart from the additions below;
-- libdvdnav, the DVD engine (from Debian; the plugin zip also carries its own copy);
+- libdvdnav, the DVD engine: the plugin's own copy (libdvdnav 7, needed for compressed discs),
+  with Debian's as a fallback;
 - the plugin, built from this repository and copied into Jellyfin's data folder at every start;
 - one line added to the web client so it loads the DVD Menus script. No extra plugin is needed.
 
@@ -95,6 +101,53 @@ installed on the server.
 The plugin uses its own copy of libdvdnav first and falls back to one installed on the system
 (for example on a platform the zip has no copy for). How the copies are built:
 [native/build.sh](native/build.sh); versions and checksums: [native/versions.env](native/versions.env).
+
+## On the item page
+
+- **The disc button** (next to the other buttons) opens the disc with its menus. For titles that
+  exist only as discs, Jellyfin's own Play is hidden: it would play the raw image without menus.
+- **The line beside the buttons** says which copy the disc button plays, for example
+  `DVD · Original disc · 4.4 GB` or `DVD · Compressed · AV1 · 651 MB`.
+- **Version**: when the library holds the same disc more than once (an ISO and its compressed
+  copy), they are one title, and Jellyfin's Version picker chooses the copy. The original is
+  picked by default.
+- **Audio and Subtitles** list the main film's tracks as the disc names them ("English (AC-3 2.0)",
+  "French"). They are chosen in the player or in the disc's own menus, so Jellyfin's pickers for
+  them are hidden on disc titles.
+
+## Compressed discs
+
+`dvdmenus-convert` turns a DVD (an ISO, a `VIDEO_TS` folder or a drive) into a folder that plays
+exactly like the disc, menus included, at a fraction of the size. The navigation and menu video
+are kept byte for byte; each title (film, episodes, extras) becomes one AV1 or H.264 file with
+correctly labelled audio and subtitle tracks and chapters. Examples: a 4.4 GB film became 651 MB,
+a 6.7 GB TV disc 862 MB.
+
+```sh
+dotnet run --project server/DvdMenus.Convert -c Release -- analyse "Film.iso"
+dotnet run --project server/DvdMenus.Convert -c Release -- compress "Film.iso" "/media/Film (1965)"
+dotnet run --project server/DvdMenus.Convert -c Release -- verify "/media/Film (1965)" --source "Film.iso"
+```
+
+| Command | What it does |
+| --- | --- |
+| `analyse <source>` | Lists titles, tracks and what `compress` would do. |
+| `rip <drive> <out.iso>` | Copies a physical disc to an exact ISO (`--resume` continues). |
+| `compress <source> <out folder>` | Writes the compressed folder. `--codec av1\|h264`, `--crf`, `--preset`, `--grain auto\|off\|n`, `--languages en,fr` (keep only these tracks), `--jobs n`, `--dry-run`. |
+| `verify <out folder> [--source src]` | Checks the folder against its index and IFO files (files present, durations match the disc); with `--source`, also that the kept navigation and menus are byte for byte the source's. |
+| `view <out folder>` | Plays the folder with menus in a browser, without Jellyfin. `--host 0.0.0.0` to open it from another device. |
+
+Needs the .NET 10 SDK and an ffmpeg with libsvtav1 (AV1) or libx264 (H.264): `--ffmpeg <path>`,
+`$DVDMENUS_FFMPEG`, Jellyfin's `jellyfin-ffmpeg`, or `ffmpeg` on the PATH. Encoding re-encodes
+every title on the disc, so it takes a while; it is done once per disc. Every command takes
+`--json` for machine-readable progress.
+
+Put the output folder in a Jellyfin library, next to the ISO or instead of it, and scan the
+library. The converted folder's `dvdmenus/` subfolder holds the compressed files; the plugin keeps
+them out of the library so they do not show up as films of their own. Identical discs are matched
+by their disc id (a hash of the navigation files, which compression keeps), so the folder can have
+any name. Design and details: [docs/CONVERT-PLAN.md](docs/CONVERT-PLAN.md),
+[docs/CONVERT-DESIGN.md](docs/CONVERT-DESIGN.md).
 
 ## Encrypted discs
 
@@ -149,6 +202,12 @@ Chrome:
 - Reacting quickly: after a button press the player skips what it had buffered and shows the new
   content in about a second.
 - Only signed-in users who can see an item can start it; idle sessions are closed and cleaned up.
+- Compressed discs: menus play from the kept menu video and titles from the compressed files,
+  with the disc's own commands deciding what comes next. A viewer test picks a title from the
+  menu, checks that the disc's engine stays within half a second of the compressed file, and
+  that the disc's menu is back at the end.
+- One title for identical discs, the version picker, and the copy each title plays, checked in
+  the real web client (`tools/jellyfin-versions-test.js`).
 
 ## Known limits
 
@@ -158,14 +217,19 @@ Chrome:
   or audio takes about a second.
 - **Sound is stereo.** 5.1 tracks are mixed down for now.
 - **Seeking is as fine as the disc's tables**, usually within half a second to a few seconds.
+- **Compressed folders**: Jellyfin's own media probe logs an error for them (it looks for the
+  title video the folder no longer has). Harmless: the title takes its details from the original
+  or from the online metadata. There is no ripping page in the dashboard yet; compress with the
+  command-line program.
 - **Nothing is reported back to Jellyfin**: no resume point, no "watched" tick, no entry in the
   dashboard's active streams.
 - Video is always re-encoded on the CPU (H.264/AAC). DVD resolution makes that cheap, but it
   ignores Jellyfin's hardware-acceleration settings.
 - The player is still a separate screen with its own controls; Jellyfin's own player does not
   drive the disc yet (step 3 of [the controls plan](docs/CONTROLS-PLAN.md)).
-- Only tried with one synthetic disc so far. Commercial discs do stranger things; expect bugs,
-  and please report them with the server log.
+- Tested with a synthetic test disc and a handful of commercial discs (a film, a TV season disc,
+  a bonus disc). Commercial discs do strange things; expect bugs, and please report them with the
+  server log.
 - Session ids work as passwords for their stream (that is what lets ordinary video players fetch
   it). They are long random values, but treat URLs containing them as private.
 
@@ -180,6 +244,10 @@ dotnet run --project server/DvdMenus.DevServer -- --urls http://127.0.0.1:8097
 
 tools/e2e-test.py http://127.0.0.1:8097/DvdMenus /tmp/test-dvd.iso      # protocol test
 tools/browser-test.py http://127.0.0.1:8097/DvdMenus /tmp/test-dvd.iso  # headless Chrome (needs playwright)
+
+dotnet test server/DvdMenus.slnx                                         # unit tests
+node tools/viewer-test.js <converted folder>                             # compressed playback (Chrome, Node 22)
+node tools/jellyfin-versions-test.js <jellyfin url> <user> <password> <itemId> --pick compressed
 ```
 
 The dev server opens any path it is given and has no sign-in, so run it only on a machine you trust.
@@ -188,12 +256,15 @@ Layout:
 
 ```
 server/DvdMenus.Core              DVD engine, streaming, protocol endpoints. No Jellyfin dependency.
-server/Jellyfin.Plugin.DvdMenus   The plugin: library items, sign-in, configuration.
+server/Jellyfin.Plugin.DvdMenus   The plugin: library items, sign-in, configuration, merging identical discs.
+server/DvdMenus.Convert           dvdmenus-convert: analyse, rip, compress, verify, view.
+server/DvdMenus.Convert.Tests     Unit tests (converter, virtual disc, IFO parsing, ...).
 server/DvdMenus.DevServer         Stand-in host for development and tests.
+native                            Builds libdvdnav/libdvdread for every platform the plugin ships.
 clients/web                       Web player + Jellyfin web client integration (also the phone apps).
 clients/androidtv                 Plan for the Android TV fork.
 docs                              Architecture, protocol, roadmap.
-tools                             Test disc, tests, packaging.
+tools                             Test disc, tests, packaging, release manifest.
 docker, compose.yaml, install.sh  Ready-to-run Jellyfin with everything included.
 ```
 

@@ -1,6 +1,8 @@
 # Roadmap
 
 Ordered so that each step is useful by itself and nothing has to be redone for the next one.
+The milestone numbers below are stages of work, not releases: the first published release,
+0.1.0, contains everything marked done.
 
 ## 0.1: server and web client (done)
 
@@ -32,9 +34,9 @@ client, which brings its on-screen controls, resume and watched state, and remot
       branching, discs that rely on player region or parental settings).
 - [ ] Settings page in the Jellyfin dashboard (languages, session limit, ffmpeg).
 - [x] Bundle libdvdnav for Linux (x64, arm64), Windows (x64) and macOS (arm64, x64).
-- [ ] Publish a plugin repository manifest so the plugin installs from the Jellyfin catalogue UI
-      (workflow and `tools/update-manifest.py` written; first release pending).
-- [ ] CI builds for the plugin zip (`.github/workflows/build.yml`, not run yet).
+- [x] Publish a plugin repository manifest so the plugin installs from the Jellyfin catalogue UI
+      (a `v*` tag builds, releases and updates `manifest.json`).
+- [x] CI builds for the plugin zip (`.github/workflows/build.yml`).
 
 ## 0.5: the original look
 
@@ -51,8 +53,13 @@ client, which brings its on-screen controls, resume and watched state, and remot
 - [ ] Sideloadable debug builds from CI.
 - [ ] Offer the protocol to other native clients (Swiftfin, Findroid, Kodi add-on).
 
-## Later: compact discs that keep their menus
+## Compact discs that keep their menus
 
+- [x] `dvdmenus-convert`: analyse, rip, compress (AV1 or H.264), verify, and a test viewer
+      ([plan](CONVERT-PLAN.md), [design](CONVERT-DESIGN.md)).
+- [x] The plugin plays compressed folders with their menus.
+- [x] An original and its compressed copy are one title with a version picker; the item page says
+      which copy plays and lists the disc's tracks.
 - [ ] A DVD ripping page: insert a physical disc and choose Original (an exact ISO) or Compressed
       (about a fifth of the size, AV1 or H.264, original menus, correctly labelled tracks).
       Existing ISOs can be compressed the same way ([plan](CONVERT-PLAN.md)).
