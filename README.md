@@ -268,6 +268,21 @@ tools                             Test disc, tests, packaging, release manifest.
 docker, compose.yaml, install.sh  Ready-to-run Jellyfin with everything included.
 ```
 
+## AI usage
+
+This project was built with [Claude Code](https://claude.com/claude-code), Anthropic's AI coding
+agent.
+
+- **All code, tests, build scripts and documentation were written by the AI.** The author wrote
+  no code.
+- **The author directed the work**: chose the features and the order they were built in, made the
+  design calls, and set the constraints.
+- **The author tested on real hardware** (discs, a phone, a Jellyfin server) and reported what
+  was wrong; the AI diagnosed and fixed it, and added automated tests (unit tests, headless
+  browser tests) to check its own changes.
+- Larger features were split between several AI agents working in parallel on separate branches,
+  with one agent coordinating and merging their work.
+
 ## Licence
 
 GPL-3.0, see [LICENSE](LICENSE). Bundles [hls.js](https://github.com/video-dev/hls.js) (Apache-2.0)
