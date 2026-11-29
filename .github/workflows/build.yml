@@ -22,7 +22,7 @@ jobs:
           path: native/out/
 
   native-macos:
-    runs-on: macos-14 # Apple Silicon; the x64 library is cross-compiled
+    runs-on: macos-latest # Apple Silicon; the x64 library is cross-compiled
     steps:
       - uses: actions/checkout@v4
       - run: pip3 install --break-system-packages 'meson==1.4.1' ninja
