@@ -315,6 +315,7 @@
         mediaVideo.addEventListener('loadedmetadata', this._onResize);
         mediaVideo.addEventListener('ended', function () { self.reportEnded(); });
         mediaVideo.addEventListener('seeked', function () { self.reportPosition(); });
+        mediaVideo.addEventListener('playing', function () { if (self.media) { self.mediaReady = true; } });
         window.addEventListener('resize', this._onResize);
         if (this.keys) { window.addEventListener('keydown', this._onKey, true); }
         this.clock = setInterval(function () { self.tick(); }, 500);
@@ -576,6 +577,8 @@
     /** File time (ms) under the playhead of the compressed title, or null. */
     DvdMenuPlayer.prototype.mediaTimeMs = function () {
         if (!this.media) { return null; }
+        // Until the new stream plays, the element's time is not yet at the start position.
+        if (!this.mediaReady) { return this.media.startMs; }
         return this.media.offsetMs + this.mediaVideo.currentTime * 1000;
     };
 
@@ -584,6 +587,7 @@
         var self = this;
         var first = !this.media;
         this.media = media;
+        this.mediaReady = false;
         this.mediaEnded = 0;
         this.pendingSeek = null;
         this.onEvent((first ? 'media on: ' : 'media restart: ') + media.url + ' from ' + media.startMs + ' ms (playlist at ' + media.offsetMs + ' ms, ' + media.codec + ')');
@@ -659,7 +663,7 @@
     DvdMenuPlayer.prototype.reportPosition = function () {
         var t = this.mediaTimeMs();
         var video = this.mediaVideo;
-        if (t === null || video.readyState < 1) { return; }
+        if (t === null || !this.mediaReady) { return; }
         if (video.ended || (this.media.durationMs > 0 && t >= this.media.durationMs - 250 && video.paused)) {
             this.reportEnded();
             return;
