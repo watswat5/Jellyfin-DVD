@@ -42,7 +42,9 @@ public class ConvertedTitleFollowerTests : IClassFixture<ConvertedTitleFollowerT
         foreach (long ms in new long[] { 1_200, 9_000, 20_500, 33_000 })
         {
             run.Follower.OnPosition(ms);
+            Assert.True(run.Follower.CatchingUp, "a new position is ahead of the VM until the pump reads to it");
             run.RunToHold();
+            Assert.False(run.Follower.CatchingUp);
             AssertAt(run, title, ms);
             Assert.Equal(0, run.Follower.Seeks);
             Assert.True(Math.Abs(run.Vm.CurrentTimeMs - run.Follower.VmFileMs!.Value) < 1000, $"VM time {run.Vm.CurrentTimeMs} ms vs file {run.Follower.VmFileMs} ms");

@@ -59,7 +59,7 @@
             container: $('left'),
             onEvent: function (text) {
                 note('left: ' + text);
-                if (text.indexOf('media on') === 0) { viewer.maxDriftMs = 0; viewer.maxLagMs = 0; }
+                if (text.indexOf('media on') === 0 || text.indexOf('media restart') === 0) { viewer.maxDriftMs = 0; viewer.maxLagMs = 0; }
             },
             onClose: function () { note('left player closed'); viewer.left = null; }
         });
@@ -189,7 +189,7 @@
                 row(play, 'playlist starts at', time(d.offsetMs));
                 row(play, 'VM VOBU (vobus)', time(d.vmFileMs) + ' – ' + time(d.vmFileEndMs));
                 row(play, 'reported', time(d.positionMs) + ' (' + d.positionAgeMs + ' ms ago)');
-                row(play, 'drift (reported)', d.driftMs === null ? '–' : d.driftMs + ' ms', Math.abs(d.driftMs) < 500 ? 'good' : 'bad');
+                row(play, 'drift (reported)', d.driftMs === null ? '–' : d.driftMs + ' ms' + (d.catchingUp ? ' (catching up)' : ''), d.catchingUp || Math.abs(d.driftMs) < 500 ? 'good' : 'bad');
                 var lag = outside(d, playerMs);
                 row(play, 'lag (player now)', lag === null ? '–' : lag + ' ms');
                 row(play, 'max drift / lag', viewer.maxDriftMs + ' / ' + viewer.maxLagMs + ' ms');
@@ -235,7 +235,7 @@
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (d) {
                 viewer.debug = d;
-                if (d && d.source === 'file' && d.driftMs !== null && !d.endRequested && d.positionAgeMs < 1500) {
+                if (d && d.source === 'file' && d.driftMs !== null && !d.catchingUp && d.positionAgeMs < 1500) {
                     viewer.maxDriftMs = Math.max(viewer.maxDriftMs, Math.abs(d.driftMs));
                     var lag = outside(d, left.mediaTimeMs());
                     if (lag !== null && !left.mediaVideo.paused) {
