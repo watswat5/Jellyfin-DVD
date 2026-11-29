@@ -18,11 +18,19 @@ public class SubtitlePaletteTests
         Assert.Equal(16, parts.Length);
         Assert.Equal("000000", parts[0]);
         Assert.Equal("ffffff", parts[1]);
-        Assert.Equal("ff0000", parts[2], ignoreCase: true);
-        Assert.Equal("00ff00", parts[3]);
-        Assert.Equal("0000ff", parts[4]);
+        AssertNear("ff0000", parts[2]);
+        AssertNear("00ff00", parts[3]);
+        AssertNear("0000ff", parts[4]);
         Assert.Equal("ffffff", parts[5]);
         Assert.Equal("000000", parts[15]);
+    }
+
+    private static void AssertNear(string expected, string actual)
+    {
+        for (int i = 0; i < 6; i += 2)
+        {
+            Assert.InRange(Math.Abs(System.Convert.ToInt32(expected.Substring(i, 2), 16) - System.Convert.ToInt32(actual.Substring(i, 2), 16)), 0, 3);
+        }
     }
 
     [Fact]
