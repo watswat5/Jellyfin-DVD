@@ -90,6 +90,27 @@ public sealed class ConvertedTitleFollower
     /// <summary>File time of the VOBU the VM is in (from index.json's vobus), or null before its first NAV pack.</summary>
     public long? VmFileMs => _vmIndex >= 0 ? _ms[_vmIndex] : null;
 
+    /// <summary>File time where the VOBU the VM is in ends (where the next starts), or null.</summary>
+    public long? VmFileEndMs => _vmIndex < 0 ? null : _vmIndex + 1 < _ms.Length ? Math.Max(_ms[_vmIndex], _ms[_vmIndex + 1]) : Math.Max(_ms[_vmIndex], DurationMs);
+
+    /// <summary>
+    /// How far the player's position is outside the VOBU the VM is in: 0 while the VM is in the
+    /// VOBU the player is showing, negative when the player is behind it, positive when ahead.
+    /// Null before the VM's first NAV pack.
+    /// </summary>
+    public long? DriftMs
+    {
+        get
+        {
+            if (VmFileMs is not long start || VmFileEndMs is not long end)
+            {
+                return null;
+            }
+
+            return _positionMs < start ? _positionMs - start : _positionMs >= end ? _positionMs - end + 1 : 0;
+        }
+    }
+
     /// <summary>Sector (relative to the VOB set) of the VOBU the VM is in, or -1.</summary>
     public long VmSector => _vmIndex >= 0 ? _sectors[_vmIndex] : -1;
 

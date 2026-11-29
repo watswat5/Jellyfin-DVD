@@ -286,7 +286,7 @@ public sealed class InputMessage
 {
     /// <summary>
     /// up, down, left, right, ok, button, pointer, menu, back, next, prev, seek, pause, play, skip,
-    /// subtitle, audio, chapter; while a compressed file plays (<see cref="SessionState.Media"/>)
+    /// subtitle, audio, chapter, title; while a compressed file plays (<see cref="SessionState.Media"/>)
     /// also position and ended.
     /// </summary>
     [JsonPropertyName("action")]
@@ -318,7 +318,7 @@ public sealed class InputMessage
     [JsonPropertyName("timeMs")]
     public long? TimeMs { get; set; }
 
-    /// <summary>For "chapter": the chapter number of the current title to play.</summary>
+    /// <summary>For "chapter": the chapter number of the current title to play. For "title": the title to play from its start.</summary>
     [JsonPropertyName("number")]
     public int? Number { get; set; }
 

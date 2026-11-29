@@ -300,7 +300,7 @@ public sealed class DvdSession : IDisposable
             {
                 ProcessInputs();
 
-                if (_paused)
+                if (_paused && !Following)
                 {
                     _wake.WaitOne(250);
                     continue;
@@ -1141,7 +1141,7 @@ public sealed class DvdSession : IDisposable
     private void Apply(InputMessage input)
     {
         string action = input.Action.ToLowerInvariant();
-        bool mayJump = action is "ok" or "menu" or "back" or "next" or "prev" or "seek" or "skip" or "chapter"
+        bool mayJump = action is "ok" or "menu" or "back" or "next" or "prev" or "seek" or "skip" or "chapter" or "title"
             || (action is "button" && (input.Activate ?? true))
             || (action is "pointer" && (input.Activate ?? false));
         if (Following && ApplyToMedia(action, input))
@@ -1228,6 +1228,16 @@ public sealed class DvdSession : IDisposable
                 if (input.Number is int number && number > 0)
                 {
                     _vm.PlayChapter(_vm.TitleInfo().Title, number);
+                }
+
+                break;
+            case "title":
+                if (input.Number is int titleNumber && titleNumber > 0)
+                {
+                    // libdvdnav keeps a still it is holding across dvdnav_part_play: leave it first.
+                    _inStill = false;
+                    _vm.StillSkip();
+                    _vm.PlayChapter(titleNumber, 1);
                 }
 
                 break;
@@ -1336,6 +1346,8 @@ public sealed class DvdSession : IDisposable
         {
             _pendingMedia = (title, pgc);
         }
+
+        Note($"cell {_cell} of VTS {_vts} PGC {pgc}: {(_pendingMedia is { } p ? p.Title.File : "no compressed file")}");
     }
 
     private void EnterMedia(ConvertedTitle title, int pgc, long sector)
@@ -1711,7 +1723,8 @@ public sealed class DvdSession : IDisposable
             TargetMs = f.Active ? f.TargetMs : null,
             PositionMs = f.Active ? f.PositionMs : null,
             PositionAgeMs = f.Active ? positionAge : null,
-            DriftMs = f.Active && f.VmFileMs is long vm ? vm - f.PositionMs : null,
+            VmFileEndMs = f.Active ? f.VmFileEndMs : null,
+            DriftMs = f.Active ? f.DriftMs : null,
             Seeks = f.Seeks,
             EndRequested = f.EndRequested,
             Cc = _currentCc,
@@ -1795,7 +1808,13 @@ public sealed record DebugSnapshot
     /// <summary>How long ago that report came.</summary>
     public long? PositionAgeMs { get; init; }
 
-    /// <summary>VM time (from vobus) minus the reported position; within one VOBU when in step.</summary>
+    /// <summary>File time where the VM's VOBU ends.</summary>
+    public long? VmFileEndMs { get; init; }
+
+    /// <summary>
+    /// How far the reported position is outside the VM's VOBU (0: the VM is in the VOBU on
+    /// screen; see <see cref="ConvertedTitleFollower.DriftMs"/>).
+    /// </summary>
     public long? DriftMs { get; init; }
 
     /// <summary>Seeks the follower made in this title.</summary>

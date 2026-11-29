@@ -122,6 +122,7 @@ public class ConvertedTitleFollowerTests : IClassFixture<ConvertedTitleFollowerT
         Assert.Equal(expected[0], run.Follower.VmSector);
         Assert.Equal(expected[1], run.Follower.VmFileMs);
         Assert.True(ms - run.Follower.VmFileMs!.Value < 1100, "the VM should be within one VOBU of the player");
+        Assert.Equal(0, run.Follower.DriftMs); // the player's position is inside the VM's VOBU
     }
 
     /// <summary>The Whitest Kids folder with title entries for VTS 1, 8 and (as chain 99) 9.</summary>
