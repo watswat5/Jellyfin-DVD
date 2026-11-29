@@ -13,6 +13,9 @@ public sealed class NavPacket
     /// <summary>0 = no highlight info, 1 = new set, 2/3 = keep the previous set.</summary>
     public int HighlightStatus { get; private init; }
 
+    /// <summary>Sector of this NAV pack (PCI nv_pck_lbn), relative to the start of its VOB set.</summary>
+    public uint Sector { get; private init; }
+
     public uint VobuStartPtm { get; private init; }
 
     public uint VobuEndPtm { get; private init; }
@@ -77,6 +80,7 @@ public sealed class NavPacket
         return new NavPacket
         {
             HighlightStatus = status,
+            Sector = ReadU32(p, 0),
             VobuStartPtm = startPtm,
             VobuEndPtm = endPtm,
             Buttons = buttons

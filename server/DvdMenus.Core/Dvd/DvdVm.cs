@@ -142,6 +142,25 @@ public sealed class DvdVm : IDisposable
     public (int Title, int Chapter) TitleInfo()
         => LibDvdNav.dvdnav_current_title_info(_handle, out int t, out int p) == LibDvdNav.StatusOk ? (t, p) : (0, 0);
 
+    /// <summary>
+    /// The program chain (within its title set) and program being played. Also set for PGCs no
+    /// title points at directly (a "play all" chain reached through NextPgc); 0 when unknown.
+    /// </summary>
+    public (int Pgc, int Program) CurrentProgram()
+    {
+        int pgcn = 0;
+        int pgn = 0;
+        int status = LibDvdNav.dvdnav_current_title_program(_handle, out _, out pgcn, out pgn);
+        return status == LibDvdNav.StatusOk || pgcn > 0 ? (Math.Max(0, pgcn), Math.Max(0, pgn)) : (0, 0);
+    }
+
+    /// <summary>
+    /// Jumps to a sector of the current program chain, counted as libdvdnav's PGC positioning
+    /// counts (cell lengths added up, skipping the non-first cells of angle blocks). Lands on the
+    /// VOBU that holds that sector.
+    /// </summary>
+    public bool SeekPgcSector(long offset) => Ok(LibDvdNav.dvdnav_sector_search(_handle, offset, 0 /* SEEK_SET */));
+
     public (uint Pos, uint Len) Position()
         => LibDvdNav.dvdnav_get_position(_handle, out uint pos, out uint len) == LibDvdNav.StatusOk ? (pos, len) : (0, 0);
 

@@ -211,6 +211,10 @@ internal static class LibDvdNav
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     public static extern int dvdnav_current_title_info(IntPtr self, out int title, out int part);
 
+    /// <summary>Title, program chain and program the VM is in. pgcn is set even when the title is unknown.</summary>
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_current_title_program(IntPtr self, out int title, out int pgcn, out int pgn);
+
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     public static extern int dvdnav_get_position(IntPtr self, out uint pos, out uint len);
 
