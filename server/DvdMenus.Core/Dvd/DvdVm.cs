@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using DvdMenus.Core.Disc;
 using DvdMenus.Core.Native;
 
 namespace DvdMenus.Core.Dvd;
@@ -18,6 +19,7 @@ public enum DvdDomain
 public sealed class DvdVm : IDisposable
 {
     private IntPtr _handle;
+    private VirtualDiscStream? _stream;
 
     public DvdVm(string path, string menuLanguage, string audioLanguage)
     {
@@ -27,6 +29,42 @@ public sealed class DvdVm : IDisposable
             throw new InvalidOperationException($"libdvdnav could not open '{path}'. Is it a DVD-Video image or folder?");
         }
 
+        Configure(menuLanguage, audioLanguage);
+    }
+
+    private DvdVm(IntPtr handle, VirtualDiscStream stream, string menuLanguage, string audioLanguage)
+    {
+        _handle = handle;
+        _stream = stream;
+        Configure(menuLanguage, audioLanguage);
+    }
+
+    /// <summary>
+    /// Opens a converted folder: libdvdnav reads the image <paramref name="disc"/> rebuilds through
+    /// stream callbacks. The disc must be used by this VM only and stay open until the VM is
+    /// disposed; the caller disposes it afterwards.
+    /// </summary>
+    public static DvdVm OpenStream(VirtualDisc disc, string menuLanguage, string audioLanguage)
+    {
+        var stream = new VirtualDiscStream(disc);
+        try
+        {
+            if (LibDvdNav.dvdnav_open_stream(out IntPtr handle, stream.Priv, stream.Callbacks) != LibDvdNav.StatusOk || handle == IntPtr.Zero)
+            {
+                throw new InvalidOperationException("libdvdnav could not open the converted disc.", disc.LastStreamError);
+            }
+
+            return new DvdVm(handle, stream, menuLanguage, audioLanguage);
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    private void Configure(string menuLanguage, string audioLanguage)
+    {
         // We pace the stream ourselves and want position info for the whole title.
         LibDvdNav.dvdnav_set_readahead_flag(_handle, 0);
         LibDvdNav.dvdnav_set_PGC_positioning_flag(_handle, 1);
@@ -92,6 +130,14 @@ public sealed class DvdVm : IDisposable
     /// <summary>Reads the next block or event into <paramref name="buffer"/> (2048 bytes).</summary>
     public bool NextBlock(byte[] buffer, out int evt, out int len)
         => LibDvdNav.dvdnav_get_next_block(_handle, buffer, out evt, out len) == LibDvdNav.StatusOk;
+
+    /// <summary>Number of titles on the disc (0 if unknown).</summary>
+    public int TitleCount
+        => LibDvdNav.dvdnav_get_number_of_titles(_handle, out int n) == LibDvdNav.StatusOk ? n : 0;
+
+    /// <summary>Number of chapters (parts) of a title (0 if there is no such title).</summary>
+    public int ChapterCount(int title)
+        => LibDvdNav.dvdnav_get_number_of_parts(_handle, title, out int n) == LibDvdNav.StatusOk ? n : 0;
 
     public (int Title, int Chapter) TitleInfo()
         => LibDvdNav.dvdnav_current_title_info(_handle, out int t, out int p) == LibDvdNav.StatusOk ? (t, p) : (0, 0);
@@ -240,6 +286,10 @@ public sealed class DvdVm : IDisposable
             LibDvdNav.dvdnav_close(_handle);
             _handle = IntPtr.Zero;
         }
+
+        // Only after dvdnav_close: closing may still read through the callbacks.
+        _stream?.Dispose();
+        _stream = null;
     }
 
     private IntPtr Pci => LibDvdNav.dvdnav_get_current_nav_pci(_handle);

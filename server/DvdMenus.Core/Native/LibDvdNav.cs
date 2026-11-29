@@ -140,6 +140,35 @@ internal static class LibDvdNav
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     public static extern int dvdnav_open(out IntPtr handle, [MarshalAs(UnmanagedType.LPUTF8Str)] string path);
 
+    /// <summary>
+    /// libdvdread's <c>dvd_reader_stream_cb</c> (libdvdnav's <c>dvdnav_stream_cb</c>): three C function
+    /// pointers that read a disc image from somewhere other than a path. Each gets the <c>priv</c>
+    /// pointer given to <see cref="dvdnav_open_stream"/> as its first argument.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DvdReaderStreamCb
+    {
+        /// <summary><c>int pf_seek(void *priv, uint64_t pos)</c>: absolute position in bytes; 0 on success, non-zero on error.</summary>
+        public IntPtr Seek;
+
+        /// <summary><c>int pf_read(void *priv, void *buffer, int bytes)</c>: bytes read (0 at the end), negative on error.</summary>
+        public IntPtr Read;
+
+        /// <summary>
+        /// <c>int pf_readv(void *priv, void *iovec, int count)</c>: fills <c>count</c> <c>struct iovec</c>
+        /// entries; total bytes read, negative on error. Only libdvdcss calls it.
+        /// </summary>
+        public IntPtr ReadV;
+    }
+
+    /// <summary>
+    /// Opens a disc image read through callbacks. <paramref name="priv"/> must not be null.
+    /// libdvdnav copies the struct, but the functions and <paramref name="priv"/> must stay valid
+    /// until <see cref="dvdnav_close"/>.
+    /// </summary>
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_open_stream(out IntPtr handle, IntPtr priv, IntPtr streamCb);
+
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     public static extern int dvdnav_close(IntPtr self);
 
@@ -172,6 +201,12 @@ internal static class LibDvdNav
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     public static extern int dvdnav_next_pg_search(IntPtr self);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_get_number_of_titles(IntPtr self, out int titles);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int dvdnav_get_number_of_parts(IntPtr self, int title, out int parts);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     public static extern int dvdnav_current_title_info(IntPtr self, out int title, out int part);
