@@ -140,8 +140,8 @@ Body `{ "action": "...", ... }`, answer 204. Input is applied in order.
 | `skip` | | Leave a still frame early. |
 | `pause` `play` | | Stop and restart the disc. Pause the player as well. |
 | `title` | `number` | Play that title of the disc from its start (a debugging jump; the disc's own menus are the normal way). |
-| `position` | `timeMs` | Only while `media` is set: where the player is in the file. Send it about once a second, and after a seek. |
-| `ended` | | Only while `media` is set: the player reached the end of the file. |
+| `position` | `timeMs`, `generation` | Only while `media` is set: where the player is in the file. Send it about once a second, and after a seek. |
+| `ended` | `generation` | Only while `media` is set: the player reached the end of the file. |
 
 Unknown actions are ignored.
 
@@ -191,7 +191,8 @@ The client:
    menu stream stays loaded and paused) and starts at `startMs`. Apply such states at once; `cc`
    does not apply to them.
 2. **Reports** `position` (file time, ms) about once a second and after every seek, and `ended`
-   once at the end of the file. The server keeps the disc's virtual machine at the matching
+   once at the end of the file, each with the `generation` it is playing: requests can overtake
+   each other, and the server ignores reports for a stream it has already replaced. The server keeps the disc's virtual machine at the matching
    navigation pack, so chapter numbers and the disc's cell commands stay right, and after `ended`
    it lets the disc finish the title, which usually takes it back to a menu.
 3. **Seeks** and skips chapters in the file itself (with the file's `chapters`). To go before
