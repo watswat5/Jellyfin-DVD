@@ -678,11 +678,16 @@
         this.send({ action: 'ended' });
     };
 
-    /** Seeks the compressed title; before its playlist starts, the server restarts the stream. */
+    /**
+     * Seeks the compressed title. Outside what its playlist has (before the start, or past what
+     * the server has made of the file so far) the server restarts the stream there.
+     */
     DvdMenuPlayer.prototype.seekMedia = function (fileMs) {
         var media = this.media;
+        var video = this.mediaVideo;
         var target = Math.max(0, Math.min(fileMs, media.durationMs - 500));
-        if (target >= media.offsetMs) {
+        var made = video.seekable.length ? media.offsetMs + video.seekable.end(video.seekable.length - 1) * 1000 : media.offsetMs;
+        if (target >= media.offsetMs && (target < made - 1000 || made >= media.durationMs - 1000)) {
             this.mediaVideo.currentTime = (target - media.offsetMs) / 1000;
             this.send({ action: 'position', timeMs: Math.round(target) });
         } else {
