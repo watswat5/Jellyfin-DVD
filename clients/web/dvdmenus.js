@@ -1172,10 +1172,23 @@
         var d = line && line._dvdm;
         if (!d) { return; }
         var selectedId = d.versions[0].itemId;
+        var jf = document.querySelector('.itemDetailPage:not(.hide) .selectSource');
+        var jfShown = jf && jf.options.length > 1 && !jf.closest('.hide');
+
+        // Jellyfin offers a copy the plugin's answer does not know (the library was scanned
+        // since that answer was fetched): drop the answer and let the page be decorated afresh.
+        if (jfShown && Array.prototype.some.call(jf.options, function (option) {
+            return !d.versions.some(function (v) { return sameId(option.value, v.itemId); });
+        })) {
+            var itemId = line.getAttribute('data-item');
+            delete support[itemId];
+            if (d.button.parentNode) { d.button.remove(); }
+            line.remove();
+            setTimeout(decoratePage, 0);
+            return;
+        }
 
         if (d.select) {
-            var jf = document.querySelector('.itemDetailPage:not(.hide) .selectSource');
-            var jfShown = jf && jf.options.length > 1 && !jf.closest('.hide');
             if (jfShown) {
                 // One picker on the page: Jellyfin's, with names that say what each copy is.
                 Array.prototype.forEach.call(jf.options, function (option) {
