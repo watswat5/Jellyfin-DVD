@@ -101,6 +101,41 @@ public abstract class DvdMenusControllerBase : ControllerBase
         return PhysicalFile(path, "video/mp2t");
     }
 
+    /// <summary>The playlist of the compressed title a session is playing; <paramref name="g"/> picks a generation.</summary>
+    [HttpGet("Media/{id}/stream.m3u8")]
+    [AllowAnonymous]
+    public async Task<ActionResult> GetMediaPlaylist([FromRoute] string id, [FromQuery] int? g)
+    {
+        var session = Sessions.Get(id);
+        if (session is null)
+        {
+            return NotFound();
+        }
+
+        string? playlist = await session.GetMediaPlaylistAsync(g, HttpContext.RequestAborted);
+        if (playlist is null)
+        {
+            return NotFound();
+        }
+
+        Response.Headers.CacheControl = "no-store";
+        return Content(playlist, "application/vnd.apple.mpegurl");
+    }
+
+    /// <summary>A segment or init segment of the compressed title's stream.</summary>
+    [HttpGet("Media/{id}/{file}")]
+    [AllowAnonymous]
+    public ActionResult GetMediaFile([FromRoute] string id, [FromRoute] string file)
+    {
+        string? path = Sessions.Get(id)?.ResolveMediaFile(file);
+        if (path is null)
+        {
+            return NotFound();
+        }
+
+        return PhysicalFile(path, file.EndsWith(".m4s", StringComparison.OrdinalIgnoreCase) ? "video/iso.segment" : "video/mp4");
+    }
+
     [HttpDelete("Sessions/{id}")]
     [AllowAnonymous]
     public ActionResult DeleteSession([FromRoute] string id)

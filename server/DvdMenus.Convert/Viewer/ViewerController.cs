@@ -118,39 +118,6 @@ public sealed class ViewerController : DvdMenusControllerBase
         }
     }
 
-    /// <summary>The playlist of the compressed title a session is playing; <paramref name="g"/> picks a generation.</summary>
-    [HttpGet("Media/{id}/stream.m3u8")]
-    public async Task<ActionResult> GetMediaPlaylist([FromRoute] string id, [FromQuery] int? g)
-    {
-        var session = Sessions.Get(id);
-        if (session is null)
-        {
-            return NotFound();
-        }
-
-        string? playlist = await session.GetMediaPlaylistAsync(g, HttpContext.RequestAborted);
-        if (playlist is null)
-        {
-            return NotFound();
-        }
-
-        Response.Headers.CacheControl = "no-store";
-        return Content(playlist, "application/vnd.apple.mpegurl");
-    }
-
-    /// <summary>A segment or init segment of the compressed title's stream.</summary>
-    [HttpGet("Media/{id}/{file}")]
-    public ActionResult GetMediaFile([FromRoute] string id, [FromRoute] string file)
-    {
-        string? path = Sessions.Get(id)?.ResolveMediaFile(file);
-        if (path is null)
-        {
-            return NotFound();
-        }
-
-        return PhysicalFile(path, file.EndsWith(".m4s", StringComparison.OrdinalIgnoreCase) ? "video/iso.segment" : "video/mp4");
-    }
-
     /// <summary>VM and follower state with the session's event log, for the debug panel.</summary>
     [HttpGet("Debug/{id}")]
     public ActionResult<DebugSnapshot> GetDebug([FromRoute] string id)

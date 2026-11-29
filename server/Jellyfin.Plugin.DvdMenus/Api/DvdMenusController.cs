@@ -1,6 +1,7 @@
 using DvdMenus.Core.Api;
 using DvdMenus.Core.Dvd;
 using DvdMenus.Core.Protocol;
+using Jellyfin.Plugin.DvdMenus.Library;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
@@ -19,30 +20,44 @@ public class DvdMenusController : DvdMenusControllerBase
 {
     private readonly ILibraryManager _libraryManager;
     private readonly IUserManager _userManager;
+    private readonly DiscCatalog _catalog;
     private readonly ILogger<DvdMenusController> _log;
 
     public DvdMenusController(
         DvdSessionManager sessions,
         ILibraryManager libraryManager,
         IUserManager userManager,
+        DiscCatalog catalog,
         ILogger<DvdMenusController> log)
         : base(sessions)
     {
         _libraryManager = libraryManager;
         _userManager = userManager;
+        _catalog = catalog;
         _log = log;
     }
 
-    /// <summary>Tells a client whether to offer "play with menus" for an item.</summary>
+    /// <summary>
+    /// Tells a client whether to offer "play with menus" for an item, whether it is a compressed
+    /// copy, and which other copies of the same disc it can be played from.
+    /// </summary>
     [HttpGet("Items/{itemId}")]
     [Authorize]
     public ActionResult<ItemSupport> GetItemSupport([FromRoute] Guid itemId)
     {
         var item = FindItem(itemId);
+        if (item is null || !DiscCatalog.IsDvd(item) || DvdSessionManager.UnavailableReason is not null)
+        {
+            return new ItemSupport { ItemId = itemId };
+        }
+
+        var versions = Versions((Video)item).Select(Describe).ToList();
         return new ItemSupport
         {
             ItemId = itemId,
-            Playable = item is not null && IsDvd(item) && DvdSessionManager.UnavailableReason is null
+            Playable = true,
+            Compressed = versions.FirstOrDefault(v => v.ItemId == item.Id)?.Compressed ?? _catalog.Identify(item).Compressed,
+            Versions = versions
         };
     }
 
@@ -56,7 +71,7 @@ public class DvdMenusController : DvdMenusControllerBase
             return NotFound("Item not found.");
         }
 
-        if (!IsDvd(item))
+        if (!DiscCatalog.IsDvd(item))
         {
             return BadRequest("This item is not a DVD image or VIDEO_TS folder.");
         }
@@ -69,7 +84,7 @@ public class DvdMenusController : DvdMenusControllerBase
 
         try
         {
-            return Describe(Sessions.Create(item.Path));
+            return Describe(Sessions.Create(DiscCatalog.DiscPath(item)));
         }
         catch (Exception ex) when (ex is InvalidOperationException or DllNotFoundException)
         {
@@ -78,15 +93,36 @@ public class DvdMenusController : DvdMenusControllerBase
         }
     }
 
-    private static bool IsDvd(BaseItem item)
+    /// <summary>The DVD copies of the item's title the user may see: the primary version first.</summary>
+    private IEnumerable<Video> Versions(Video video)
     {
-        if (item is not Video video || string.IsNullOrEmpty(video.Path))
+        Video primary = video;
+        if (video.PrimaryVersionId is Guid primaryId && FindItem(primaryId) is Video p)
         {
-            return false;
+            primary = p;
         }
 
-        return video.VideoType == VideoType.Dvd
-            || (video.VideoType == VideoType.Iso && video.IsoType != IsoType.BluRay);
+        yield return primary;
+        foreach (var alternate in primary.GetAllVersions())
+        {
+            if (alternate.Id != primary.Id && DiscCatalog.IsDvd(alternate) && FindItem(alternate.Id) is not null)
+            {
+                yield return alternate;
+            }
+        }
+    }
+
+    private DiscVersion Describe(Video video)
+    {
+        var identity = _catalog.Identify(video);
+        return new DiscVersion
+        {
+            ItemId = video.Id,
+            Name = Path.GetFileNameWithoutExtension(DiscCatalog.DiscPath(video)),
+            Compressed = identity.Compressed,
+            Codec = identity.Codec,
+            SizeBytes = identity.SizeBytes
+        };
     }
 
     /// <summary>The item, if it exists and the calling user may see it.</summary>

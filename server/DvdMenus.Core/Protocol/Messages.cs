@@ -360,4 +360,35 @@ public sealed class ItemSupport
 
     [JsonPropertyName("playable")]
     public bool Playable { get; init; }
+
+    /// <summary>True when this item is a converted folder whose titles are compressed.</summary>
+    [JsonPropertyName("compressed")]
+    public bool Compressed { get; init; }
+
+    /// <summary>
+    /// Every playable copy of the title, the item itself included: more than one when the server
+    /// groups identical discs (an original disc and its compressed copy, say).
+    /// </summary>
+    [JsonPropertyName("versions")]
+    public IReadOnlyList<DiscVersion> Versions { get; init; } = [];
+}
+
+/// <summary>One copy of a disc, as the item page lists it.</summary>
+public sealed class DiscVersion
+{
+    [JsonPropertyName("itemId")]
+    public Guid ItemId { get; init; }
+
+    [JsonPropertyName("name")]
+    public string Name { get; init; } = string.Empty;
+
+    [JsonPropertyName("compressed")]
+    public bool Compressed { get; init; }
+
+    /// <summary>Video codec of the compressed titles ("av1", "h264"), or null for an original disc.</summary>
+    [JsonPropertyName("codec")]
+    public string? Codec { get; init; }
+
+    [JsonPropertyName("sizeBytes")]
+    public long SizeBytes { get; init; }
 }

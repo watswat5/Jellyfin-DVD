@@ -35,6 +35,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             return new DvdSessionManager(Options, sp.GetRequiredService<ILoggerFactory>());
         });
 
+        serviceCollection.AddSingleton<Library.DiscCatalog>();
         serviceCollection.AddHostedService<WebClientRegistration>();
     }
 }

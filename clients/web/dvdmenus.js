@@ -1101,14 +1101,105 @@
         return match ? match[1] : null;
     }
 
-    function isPlayable(itemId) {
+    /** The plugin's answer for an item: { playable, compressed, versions: [{ itemId, name, compressed, codec, sizeBytes }] }. */
+    function itemInfo(itemId) {
         if (!support[itemId]) {
             support[itemId] = fetch(baseUrl() + '/Items/' + itemId, { headers: authHeaders() })
                 .then(function (res) { return res.ok ? res.json() : { playable: false }; })
-                .then(function (info) { return !!info.playable; })
-                .catch(function () { delete support[itemId]; return false; });
+                .catch(function () { delete support[itemId]; return { playable: false }; });
         }
         return support[itemId];
+    }
+
+    function formatSize(bytes) {
+        if (!bytes) { return ''; }
+        return bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + ' GB' : Math.round(bytes / 1e6) + ' MB';
+    }
+
+    /** "Compressed · AV1 · 862 MB" or "Original disc · 6.7 GB". */
+    function describeVersion(v) {
+        var parts = [v.compressed ? 'Compressed' : 'Original disc'];
+        if (v.compressed && v.codec) { parts.push(v.codec.toUpperCase()); }
+        if (v.sizeBytes) { parts.push(formatSize(v.sizeBytes)); }
+        return parts.join(' \u00b7 ');
+    }
+
+    function sameId(a, b) {
+        return !!a && !!b && a.replace(/-/g, '').toLowerCase() === b.replace(/-/g, '').toLowerCase();
+    }
+
+    /**
+     * The line beside the buttons: which copy of the disc the DVD button plays ("DVD · Compressed ·
+     * AV1 · 651 MB"). When the library has the same disc more than once, Jellyfin's own version
+     * picker (relabelled) chooses the copy; where Jellyfin shows none, the line has its own.
+     */
+    function versionLine(container, itemId, info, button) {
+        var line = el('div', 'dvdm-version');
+        line.setAttribute('data-item', itemId);
+        line.style.cssText = 'margin:.3em .5em;font-size:.9em;opacity:.85;display:inline-flex;align-items:center;gap:.4em;flex-wrap:wrap';
+        var icon = el('span', 'material-icons', 'album');
+        icon.style.fontSize = '1.2em';
+        line.appendChild(icon);
+        var label = el('span', 'dvdm-version-label');
+        line.appendChild(label);
+
+        var versions = info.versions && info.versions.length ? info.versions : [{
+            itemId: itemId, compressed: !!info.compressed, codec: null, sizeBytes: 0
+        }];
+        line._dvdm = { versions: versions, button: button, label: label, select: null };
+
+        if (versions.length > 1) {
+            var select = el('select', 'dvdm-version-select');
+            select.style.cssText = 'font:inherit;color:inherit;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.25);border-radius:4px;padding:.2em .4em';
+            versions.forEach(function (v) {
+                var option = el('option', null, describeVersion(v));
+                option.value = v.itemId;
+                option.style.color = '#000';
+                if (sameId(v.itemId, itemId)) { option.selected = true; }
+                select.appendChild(option);
+            });
+            select.addEventListener('change', function () { refreshVersionLine(line); });
+            line._dvdm.select = select;
+            line.appendChild(select);
+        }
+
+        container.parentNode.insertBefore(line, container.nextSibling);
+        refreshVersionLine(line);
+    }
+
+    /** Keeps the line, the button and Jellyfin's version picker in step. Safe to call often. */
+    function refreshVersionLine(line) {
+        var d = line && line._dvdm;
+        if (!d) { return; }
+        var selectedId = d.versions[0].itemId;
+
+        if (d.select) {
+            var jf = document.querySelector('.itemDetailPage:not(.hide) .selectSource');
+            var jfShown = jf && jf.options.length > 1 && !jf.closest('.hide');
+            if (jfShown) {
+                // One picker on the page: Jellyfin's, with names that say what each copy is.
+                Array.prototype.forEach.call(jf.options, function (option) {
+                    d.versions.forEach(function (v) {
+                        var text = describeVersion(v);
+                        if (sameId(option.value, v.itemId) && option.textContent !== text) { option.textContent = text; }
+                    });
+                });
+                if (!jf._dvdmListening) {
+                    jf._dvdmListening = true;
+                    jf.addEventListener('change', function () { refreshVersionLine(line); });
+                }
+                d.select.style.display = 'none';
+                selectedId = jf.value || selectedId;
+            } else {
+                d.select.style.display = '';
+                selectedId = d.select.value || selectedId;
+            }
+        }
+
+        var chosen = d.versions.filter(function (v) { return sameId(v.itemId, selectedId); })[0] || d.versions[0];
+        var text = 'DVD \u00b7 ' + describeVersion(chosen);
+        if (d.label.textContent !== text) { d.label.textContent = text; }
+        d.button.setAttribute('data-play', chosen.itemId);
     }
 
     /** True when every version of the item is a disc image or folder, so Play has nothing better to offer. */
@@ -1140,8 +1231,14 @@
         var pages = document.querySelectorAll('.itemDetailPage:not(.hide) .mainDetailButtons');
         Array.prototype.forEach.call(pages, function (container) {
             var existing = container.querySelector('.' + BUTTON_CLASS);
-            if (existing && existing.getAttribute('data-item') === itemId) { return; }
+            if (existing && existing.getAttribute('data-item') === itemId) {
+                // Jellyfin redraws its version picker now and then; keep it labelled and in step.
+                refreshVersionLine(container.parentNode && container.parentNode.querySelector('.dvdm-version'));
+                return;
+            }
             if (existing) { existing.remove(); }
+            var oldLine = container.parentNode && container.parentNode.querySelector('.dvdm-version');
+            if (oldLine) { oldLine.remove(); }
             container.classList.remove('dvdm-disc-only');
 
             // Placeholder first, so repeated mutations do not start repeated lookups.
@@ -1153,7 +1250,7 @@
             var content = el('div', 'detailButton-content');
             content.appendChild(el('span', 'material-icons detailButton-icon album'));
             button.appendChild(content);
-            button.addEventListener('click', function () { play(itemId); });
+            button.addEventListener('click', function () { play(button.getAttribute('data-play') || itemId); });
 
             var playButton = container.querySelector('.btnPlay');
             if (playButton && playButton.nextSibling) {
@@ -1162,10 +1259,11 @@
                 container.appendChild(button);
             }
 
-            isPlayable(itemId).then(function (ok) {
+            itemInfo(itemId).then(function (info) {
                 // When it is not a DVD the hidden placeholder stays, so this page is not asked again.
-                if (!ok) { return; }
+                if (!info.playable || button.getAttribute('data-item') !== currentItemId()) { return; }
                 button.classList.remove('hide');
+                versionLine(container, itemId, info, button);
                 injectStyles();
                 isDiscOnly(itemId).then(function (only) {
                     if (only && button.getAttribute('data-item') === currentItemId()) {

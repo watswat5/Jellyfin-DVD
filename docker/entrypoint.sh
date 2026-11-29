@@ -14,6 +14,10 @@ if mkdir -p "$data/plugins" 2>/dev/null; then
     done
     mkdir -p "$target"
     cp -f /opt/dvdmenus/plugin/*.dll "$target/"
+    # The bundled libdvdnav, when the image has one (runtimes/<rid>/native/).
+    if [ -d /opt/dvdmenus/plugin/runtimes ]; then
+        cp -rf /opt/dvdmenus/plugin/runtimes "$target/"
+    fi
     echo "dvdmenus: plugin ${version} installed in $target"
 else
     echo "dvdmenus: cannot write to $data/plugins; the DVD Menus plugin was NOT installed" >&2

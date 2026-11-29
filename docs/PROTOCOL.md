@@ -32,7 +32,18 @@ client                                   server
 `available` is false, with a `reason`, when libdvdnav is missing on the server.
 
 ### `GET Items/{itemId}` (Jellyfin only)
-`{ "itemId": "...", "playable": true }`. Use it to decide whether to offer "play with menus".
+```json
+{ "itemId": "...", "playable": true, "compressed": false,
+  "versions": [
+    { "itemId": "...", "name": "GIRL_HAPPY", "compressed": false, "sizeBytes": 4413587456 },
+    { "itemId": "...", "name": "Girl Happy (1965)", "compressed": true, "codec": "av1", "sizeBytes": 651098763 } ] }
+```
+Use `playable` to decide whether to offer "play with menus". `compressed` is true for a folder
+made by `dvdmenus-convert` (its titles play from compressed files, see below). `versions` lists
+every copy of the disc the user can see, the primary one first: after each library scan the
+plugin makes DVD items with the same disc id (the MD5 of the IFO files, which a converted folder
+keeps byte for byte) versions of one title, as Jellyfin's "merge versions" does, with the
+original disc as the primary version. Open a session with the `itemId` of the copy to play.
 
 ### `POST Sessions`
 Body on Jellyfin: `{ "itemId": "<guid>" }`. (The dev server takes `{ "path": "/server/path.iso" }`.)
@@ -144,6 +155,10 @@ Body `{ "action": "...", ... }`, answer 204. Input is applied in order.
 | `ended` | `generation` | Only while `media` is set: the player reached the end of the file. |
 
 Unknown actions are ignored.
+
+### `GET Media/{id}/stream.m3u8?g=<generation>` and `GET Media/{id}/<file>`
+The fMP4 HLS stream of the compressed title a session is playing (`state.media.url`, relative
+to the protocol's base URL). Authorised by the session id, like `Sessions/{id}/...`.
 
 ### `DELETE Sessions/{id}`
 Ends the session and removes its files. Call it when the viewer leaves.
