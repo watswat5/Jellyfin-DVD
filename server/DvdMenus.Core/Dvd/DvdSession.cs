@@ -22,6 +22,7 @@ public sealed class DvdSession : IDisposable
 {
     private const int PaceLeadMs = 1500;
     private const int MaxConsecutiveFailures = 4;
+    private const long MaxPtmGap = 9000; // 100 ms in 90 kHz ticks
 
     private static ReadOnlySpan<byte> SequenceHeader => [0x00, 0x00, 0x01, 0xB3];
 
@@ -47,6 +48,9 @@ public sealed class DvdSession : IDisposable
     private int _runSkipped;
     private int _preNavs;
     private int _lastVobuMs;
+    private uint? _lastVobuEndPtm;
+    private bool _vobuVideo;              // the VOBU being read has brought video so far
+    private bool _vobuAudio;              // ... and audio
     private int _failures;
     private bool _inStill;
     private long _stillDeadlineMs = -1;
@@ -327,6 +331,24 @@ public sealed class DvdSession : IDisposable
             return;
         }
 
+        _vobuVideo |= kind == PsBlockKind.Video;
+        _vobuAudio |= kind == PsBlockKind.Audio;
+
+        if (_run is { VideoEnded: true })
+        {
+            if (kind == PsBlockKind.Subpicture)
+            {
+                return; // nothing to draw it on until the video comes back
+            }
+
+            if (kind == PsBlockKind.Video)
+            {
+                // The held picture is over: this run's video input is closed, so start another.
+                EndRun(kill: false, stillOnly: false);
+                _awaitingNextRun = true;
+            }
+        }
+
         if (_run is null)
         {
             _pre.Add(_block.AsSpan(0, len).ToArray());
@@ -374,9 +396,33 @@ public sealed class DvdSession : IDisposable
 
     private void OnNavPacket(int len)
     {
+        // A VOBU that brought audio but no video: the disc shows a picture and plays on (a menu
+        // over music, a slideshow). The run holds its last frame from here; see RunSettings.SplitVideo.
+        if (_run is { HasVideo: true, VideoEnded: false } run && run.Settings.SplitVideo && _vobuAudio && !_vobuVideo)
+        {
+            _log.LogDebug("DVD session {Id}: video stopped, audio goes on; holding the picture", Id);
+            run.EndVideo();
+        }
+
+        _vobuVideo = false;
+        _vobuAudio = false;
+
         var nav = NavPacket.TryParse(_block.AsSpan(0, len));
         if (nav is not null)
         {
+            // Within a run ffmpeg needs timestamps that carry on. Playback that moves to another
+            // stretch of the same title set (a different title, a non-seamless cell) without a VTS
+            // change restarts them, often earlier, and ffmpeg then holds its output until they
+            // catch up: seconds of frozen picture. Start a new run there instead.
+            if (_run is not null && _lastVobuEndPtm is uint lastEnd && Math.Abs((long)nav.VobuStartPtm - lastEnd) > MaxPtmGap)
+            {
+                _log.LogDebug("DVD session {Id}: timestamps jump {From} -> {To}; new run", Id, lastEnd, nav.VobuStartPtm);
+                EndRun(kill: false, stillOnly: false);
+                _awaitingNextRun = true;
+            }
+
+            _lastVobuEndPtm = nav.VobuEndPtm;
+
             if (nav.HighlightStatus == 0)
             {
                 _buttons = [];

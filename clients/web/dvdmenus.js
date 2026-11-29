@@ -68,6 +68,8 @@
         var style = el('style');
         style.id = 'dvdmenus-style';
         style.textContent = [
+            // A disc-only item: Jellyfin's own Play would stream the raw image without menus.
+            '.dvdm-disc-only .btnPlay{display:none!important}',
             '.dvdm-root{position:fixed;inset:0;z-index:100000;background:#000;color:#fff;font-family:inherit;',
             'user-select:none;-webkit-user-select:none;touch-action:manipulation;outline:none;',
             '-webkit-tap-highlight-color:transparent}',
@@ -899,6 +901,17 @@
         return support[itemId];
     }
 
+    /** True when every version of the item is a disc image or folder, so Play has nothing better to offer. */
+    function isDiscOnly(itemId) {
+        var client = apiClient();
+        return client.getItem(client.getCurrentUserId(), itemId)
+            .then(function (item) {
+                var sources = item.MediaSources && item.MediaSources.length ? item.MediaSources : [item];
+                return sources.every(function (s) { return s.VideoType === 'Iso' || s.VideoType === 'Dvd'; });
+            })
+            .catch(function () { return false; });
+    }
+
     function play(itemId) {
         if (active) { return; }
         active = new DvdMenuPlayer({
@@ -919,6 +932,7 @@
             var existing = container.querySelector('.' + BUTTON_CLASS);
             if (existing && existing.getAttribute('data-item') === itemId) { return; }
             if (existing) { existing.remove(); }
+            container.classList.remove('dvdm-disc-only');
 
             // Placeholder first, so repeated mutations do not start repeated lookups.
             var button = el('button', 'button-flat detailButton ' + BUTTON_CLASS + ' hide');
@@ -940,7 +954,14 @@
 
             isPlayable(itemId).then(function (ok) {
                 // When it is not a DVD the hidden placeholder stays, so this page is not asked again.
-                if (ok) { button.classList.remove('hide'); }
+                if (!ok) { return; }
+                button.classList.remove('hide');
+                injectStyles();
+                isDiscOnly(itemId).then(function (only) {
+                    if (only && button.getAttribute('data-item') === currentItemId()) {
+                        container.classList.add('dvdm-disc-only');
+                    }
+                });
             });
         });
     }
