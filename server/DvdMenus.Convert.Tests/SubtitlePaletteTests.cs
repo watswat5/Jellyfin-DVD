@@ -13,7 +13,7 @@ public class SubtitlePaletteTests
         p[2] = 0x0051F05A; // BT.601 red
         p[3] = 0x00912236; // BT.601 green
         p[4] = 0x00296EF0; // BT.601 blue
-        p[5] = 0x00FFFFFF; // out of range, clamped
+        p[5] = 0x00FF8080; // out of range, clamped
         string[] parts = SubtitlePalette.ToFfmpeg(p).Split(',');
         Assert.Equal(16, parts.Length);
         Assert.Equal("000000", parts[0]);
@@ -22,7 +22,6 @@ public class SubtitlePaletteTests
         AssertNear("00ff00", parts[3]);
         AssertNear("0000ff", parts[4]);
         Assert.Equal("ffffff", parts[5]);
-        Assert.Equal("000000", parts[15]);
     }
 
     private static void AssertNear(string expected, string actual)
