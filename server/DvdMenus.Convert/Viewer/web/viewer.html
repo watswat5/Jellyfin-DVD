@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DVD Menus converted disc viewer</title>
+<style>
+    html, body { height: 100%; margin: 0; background: #0c0c0c; color: #ddd; font-family: system-ui, sans-serif; font-size: 14px; }
+    body { display: flex; flex-direction: column; }
+    header { display: flex; gap: .5em; align-items: center; padding: .4em .8em; background: #181818; border-bottom: 1px solid #2a2a2a; }
+    header h1 { flex: 1; min-width: 0; font-size: 1em; font-weight: 600; margin: 0 1em 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        header button { font: inherit; color: #eee; background: #2b2b2b; border: 1px solid #3a3a3a; border-radius: 4px; padding: .35em .8em; cursor: pointer; white-space: nowrap; }
+    header button:hover { background: #363636; }
+    header button[aria-pressed=true] { border-color: #00a4dc; color: #6fd3ff; }
+    header button:disabled { opacity: .4; cursor: default; }
+    #main { flex: 1; display: flex; min-height: 0; }
+    #players { flex: 1; display: flex; gap: 4px; min-width: 0; }
+    .pane { position: relative; flex: 1; min-width: 0; background: #000; }
+    .pane.hidden { display: none; }
+    .pane .label { position: absolute; left: .5em; bottom: .3em; z-index: 5; font-size: .8em; opacity: .55; pointer-events: none; }
+    #jump { width: 21em; overflow-y: auto; background: #141414; border-left: 1px solid #2a2a2a; }
+    #jump.hidden { display: none; }
+    #jump h2 { font-size: .95em; margin: .8em .8em .4em; opacity: .8; }
+    .title { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-bottom: 1px solid #222; padding: .55em .8em; cursor: pointer; }
+    .title:hover { background: #1f1f1f; }
+    .title:disabled { opacity: .45; cursor: default; }
+    .title .name { font-weight: 600; }
+    .title .meta { opacity: .65; font-size: .9em; }
+    .title.playing { box-shadow: inset 3px 0 0 #00a4dc; }
+    #debug { position: fixed; right: .6em; top: 3em; width: 30em; max-height: calc(100% - 4em); overflow-y: auto; z-index: 200000;
+             background: rgba(16, 16, 16, .94); border: 1px solid #333; border-radius: 6px; padding: .6em .8em; font: 12px/1.45 ui-monospace, monospace; }
+    #debug.hidden { display: none; }
+    #debug table { border-collapse: collapse; width: 100%; }
+    #debug td { padding: 0 .4em 0 0; vertical-align: top; }
+    #debug td:first-child { color: #8a8a8a; white-space: nowrap; width: 9em; }
+    #debug h3 { font-size: 1em; margin: .7em 0 .2em; color: #6fd3ff; }
+    #debug .bad { color: #ff7b6b; }
+    #debug .good { color: #8be28b; }
+    #debug pre { margin: 0; max-height: 18em; overflow-y: auto; white-space: pre-wrap; color: #bbb; }
+    #debug button { font: inherit; color: #eee; background: #2b2b2b; border: 1px solid #3a3a3a; border-radius: 3px; padding: .1em .5em; cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+    <h1 id="name">Converted disc viewer</h1>
+    <button id="toggleJump" type="button" aria-pressed="true" title="Every title in index.json">Titles</button>
+    <button id="compare" type="button" aria-pressed="false" title="Play the original disc beside it" disabled>Compare with source</button>
+    <button id="sync" type="button" title="Move the source player to the left player's title and time" disabled>Sync to left</button>
+    <button id="toggleDebug" type="button" aria-pressed="false" title="Debug panel (`)">Debug `</button>
+</header>
+<div id="main">
+    <div id="players">
+        <div id="left" class="pane"><div class="label">converted</div></div>
+        <div id="right" class="pane hidden"><div class="label">source</div></div>
+    </div>
+    <aside id="jump"><h2>Titles</h2><div id="titles"></div></aside>
+</div>
+<div id="debug" class="hidden"></div>
+<script>window.DvdMenusStandalone = true;</script>
+<script src="dvdmenus.js"></script>
+<script src="viewer.js"></script>
+</body>
+</html>

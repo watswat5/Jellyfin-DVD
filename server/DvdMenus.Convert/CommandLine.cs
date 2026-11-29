@@ -3,7 +3,7 @@ namespace DvdMenus.Convert;
 /// <summary>Positional arguments and --name value / --flag options.</summary>
 public sealed class CommandLine
 {
-    private static readonly HashSet<string> Flags = ["json", "resume", "keep-work", "dry-run"];
+    private static readonly HashSet<string> Flags = ["json", "resume", "keep-work", "dry-run", "no-browser", "verbose"];
 
     private readonly Dictionary<string, string> _options = new(StringComparer.Ordinal);
 
