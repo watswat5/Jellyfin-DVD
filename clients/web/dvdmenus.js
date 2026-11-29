@@ -74,6 +74,12 @@
         style.textContent = [
             // A disc-only item: Jellyfin's own Play would stream the raw image without menus.
             '.dvdm-disc-only .btnPlay{display:none!important}',
+            // ... and its audio and subtitle pickers would only apply to that Play: the disc's own
+            // tracks are listed instead, chosen in the player or the disc's menus.
+            '.dvdm-disc-page .selectAudioContainer,.dvdm-disc-page .selectSubtitlesContainer{display:none!important}',
+            '.dvdm-tracks{display:none;margin:.2em .5em .4em;font-size:.9em;opacity:.85;line-height:1.5}',
+            '.dvdm-disc-page .dvdm-tracks{display:block}',
+            '.dvdm-tracks b{font-weight:600;margin-right:.4em}',
             '.dvdm-root{position:fixed;inset:0;z-index:100000;background:#000;color:#fff;font-family:inherit;',
             'user-select:none;-webkit-user-select:none;touch-action:manipulation;outline:none;',
             '-webkit-tap-highlight-color:transparent}',
@@ -1163,7 +1169,11 @@
             line.appendChild(select);
         }
 
+        var tracks = el('div', 'dvdm-tracks');
+        line._dvdm.tracks = tracks;
+
         container.parentNode.insertBefore(line, container.nextSibling);
+        container.parentNode.insertBefore(tracks, line.nextSibling);
         refreshVersionLine(line);
     }
 
@@ -1183,6 +1193,7 @@
             var itemId = line.getAttribute('data-item');
             delete support[itemId];
             if (d.button.parentNode) { d.button.remove(); }
+            if (d.tracks) { d.tracks.remove(); }
             line.remove();
             setTimeout(decoratePage, 0);
             return;
@@ -1213,6 +1224,24 @@
         var text = 'DVD \u00b7 ' + describeVersion(chosen);
         if (d.label.textContent !== text) { d.label.textContent = text; }
         d.button.setAttribute('data-play', chosen.itemId);
+        showTracks(d.tracks, chosen);
+    }
+
+    /** "Audio  English (AC-3 5.1), French (AC-3 2.0)" and "Subtitles  English, Spanish", from the disc. */
+    function showTracks(box, version) {
+        if (!box) { return; }
+        var key = JSON.stringify([version.audio, version.subtitles]);
+        if (box._dvdmKey === key) { return; }
+        box._dvdmKey = key;
+        box.textContent = '';
+        [['Audio', version.audio], ['Subtitles', version.subtitles]].forEach(function (row) {
+            var names = row[1] || [];
+            if (row[0] === 'Audio' && !names.length) { return; }
+            var div = el('div');
+            div.appendChild(el('b', null, row[0]));
+            div.appendChild(document.createTextNode(names.length ? names.join(', ') : 'None'));
+            box.appendChild(div);
+        });
     }
 
     /** True when every version of the item is a disc image or folder, so Play has nothing better to offer. */
@@ -1252,7 +1281,11 @@
             if (existing) { existing.remove(); }
             var oldLine = container.parentNode && container.parentNode.querySelector('.dvdm-version');
             if (oldLine) { oldLine.remove(); }
+            var oldTracks = container.parentNode && container.parentNode.querySelector('.dvdm-tracks');
+            if (oldTracks) { oldTracks.remove(); }
             container.classList.remove('dvdm-disc-only');
+            var page = container.closest('.itemDetailPage');
+            if (page) { page.classList.remove('dvdm-disc-page'); }
 
             // Placeholder first, so repeated mutations do not start repeated lookups.
             var button = el('button', 'button-flat detailButton ' + BUTTON_CLASS + ' hide');
@@ -1281,6 +1314,7 @@
                 isDiscOnly(itemId).then(function (only) {
                     if (only && button.getAttribute('data-item') === currentItemId()) {
                         container.classList.add('dvdm-disc-only');
+                        if (page) { page.classList.add('dvdm-disc-page'); }
                     }
                 });
             });

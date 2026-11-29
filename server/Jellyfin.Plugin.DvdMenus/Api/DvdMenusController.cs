@@ -121,7 +121,9 @@ public class DvdMenusController : DvdMenusControllerBase
             Name = Path.GetFileNameWithoutExtension(DiscCatalog.DiscPath(video)),
             Compressed = identity.Compressed,
             Codec = identity.Codec,
-            SizeBytes = identity.SizeBytes
+            SizeBytes = identity.SizeBytes,
+            Audio = identity.Tracks.Audio,
+            Subtitles = identity.Tracks.Subtitles
         };
     }
 

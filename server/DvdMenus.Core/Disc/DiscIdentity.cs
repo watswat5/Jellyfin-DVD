@@ -19,6 +19,9 @@ public sealed class DiscIdentity
     /// <summary>Bytes the disc takes on disk.</summary>
     public long SizeBytes { get; init; }
 
+    /// <summary>Audio and subtitle tracks of the main title, named from the IFO files.</summary>
+    public MainTitleTracks Tracks { get; init; } = MainTitleTracks.None;
+
     /// <summary>The folder or image Jellyfin gives for a DVD item, normalised to what sessions open.</summary>
     public static string NormalisePath(string path)
     {
@@ -41,22 +44,26 @@ public sealed class DiscIdentity
                 DiscId = string.IsNullOrEmpty(index.Source.DiscId) ? null : index.Source.DiscId.ToLowerInvariant(),
                 Compressed = index.Titles.Any(t => t.File is not null),
                 Codec = codec,
-                SizeBytes = SizeOf(path)
+                SizeBytes = SizeOf(path),
+                Tracks = MainTitleTracks.Read(n => File.ReadAllBytes(System.IO.Path.Combine(
+                    path, "VIDEO_TS", n == 0 ? "VIDEO_TS.IFO" : $"VTS_{n:00}_0.IFO")))
             };
         }
 
         string? id = null;
+        var tracks = MainTitleTracks.None;
         try
         {
             using var source = DvdSource.Open(path);
             id = Convert.ToHexString(source.DiscId).ToLowerInvariant();
+            tracks = MainTitleTracks.Read(source.ReadInfoFile);
         }
         catch (Exception ex) when (ex is DiscOpenException or IOException or DllNotFoundException or EntryPointNotFoundException)
         {
             // unreadable: no id, so it is never merged with anything
         }
 
-        return new DiscIdentity { DiscId = id, SizeBytes = SizeOf(path) };
+        return new DiscIdentity { DiscId = id, SizeBytes = SizeOf(path), Tracks = tracks };
     }
 
     private static long SizeOf(string path)

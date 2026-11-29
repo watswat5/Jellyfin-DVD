@@ -149,6 +149,15 @@ async function main() {
         }
         const discOnly = await page.eval("!!document.querySelector('.itemDetailPage:not(.hide) .mainDetailButtons.dvdm-disc-only')");
         log(`info  Play hidden for a disc-only title: ${discOnly}`);
+        if (discOnly) {
+            // Jellyfin's audio and subtitle pickers only apply to its Play; the disc's tracks are listed instead.
+            const tracks = await page.waitFor('the disc\'s tracks are listed',
+                "(() => { const t = document.querySelector('.itemDetailPage:not(.hide) .dvdm-tracks'); return t && t.offsetParent && t.innerText.trim(); })()");
+            log(`info  tracks: "${tracks.replace(/\s+/g, ' ')}"`);
+            const pickers = await page.eval("[...document.querySelectorAll('.itemDetailPage:not(.hide) .selectAudioContainer, .itemDetailPage:not(.hide) .selectSubtitlesContainer')].filter(e => e.offsetParent).length");
+            if (pickers) { throw new Error(`${pickers} of Jellyfin's audio/subtitle pickers are still shown on a disc-only title`); }
+            log('ok    Jellyfin\'s audio and subtitle pickers are hidden');
+        }
 
         if (args.pick) {
             if (options.length) {

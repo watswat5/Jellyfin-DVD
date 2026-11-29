@@ -391,4 +391,12 @@ public sealed class DiscVersion
 
     [JsonPropertyName("sizeBytes")]
     public long SizeBytes { get; init; }
+
+    /// <summary>Audio tracks of the disc's main title ("English (AC-3 5.1)"), from its IFO files.</summary>
+    [JsonPropertyName("audio")]
+    public IReadOnlyList<string> Audio { get; init; } = [];
+
+    /// <summary>Subtitle tracks of the disc's main title ("French", "English (forced)").</summary>
+    [JsonPropertyName("subtitles")]
+    public IReadOnlyList<string> Subtitles { get; init; } = [];
 }
