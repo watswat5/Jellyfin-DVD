@@ -1,3 +1,5 @@
+<img src="docs/img/icon.png" alt="" width="96" align="right">
+
 # Jellyfin DVD Menus
 
 Play DVD backups (`.iso` images and `VIDEO_TS` folders) from your Jellyfin library **with their original

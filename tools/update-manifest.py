@@ -20,7 +20,7 @@ else:
         "overview": "Intros, animated menus, scene selection and extras, in the web client and the phone apps.",
         "owner": "watswat5",
         "category": "General",
-        "imageUrl": "",
+        "imageUrl": "https://raw.githubusercontent.com/watswat5/Jellyfin-DVD/main/docs/img/icon.png",
         "versions": [],
     }]
 
