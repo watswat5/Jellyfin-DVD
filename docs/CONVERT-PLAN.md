@@ -207,10 +207,81 @@ Reading through libdvdnav's view of the disc, not just in sector order, has a us
 
 ### 0. Measure first
 
-Encode the same 5 minutes of Girl Happy with H.264, HEVC and AV1 at matched quality (a VMAF score
-if the ffmpeg build has libvmaf, otherwise PSNR or SSIM plus side-by-side stills). Record the
-sizes and encode speeds here. This sets the defaults and tells whether film grain synthesis is
-worth its tuning.
+Measured on two 3-minute samples (4316 frames each, cut from the middle of the main title), 16-core
+desktop, 8 threads per encode, two encodes at a time. Not a general benchmark: two discs only. Both
+discs are **soft-telecined 24p film**: every decoded frame has `interlaced_frame=0`, and
+`repeat_pict` alternates on half the frames (RFF flags, 3:2 pulldown signalled not baked in). So
+neither needs deinterlacing or IVTC. Decoding the coded frames and ignoring the repeat flags gives the
+true 23.976 fps progressive picture, and `idet` reports nearly all frames progressive. (The Whitest
+Kids U Know is 24p too, not interlaced video. Hard telecine or interlaced material elsewhere on a disc,
+for example extras, was not checked, so the converter should still run `idet` per title.) The reference
+was the coded frames at 24000/1001 fps into FFV1, so every candidate is scored on identical frames. SSIM
+is overall "All", PSNR is the Y-plane average. libvmaf is not in the system ffmpeg or in
+jellyfin-ffmpeg 12.4, so there is no VMAF. Encode fps is encode only, on this machine. Sizes
+extrapolate the sample bitrate to 96 min (Girl Happy) and 22 min (episode), video only.
+
+Commands: x264 `-preset slow -tune film`; x265 `-preset slow` 10-bit; SVT-AV1 10-bit
+`-svtav1-params lp=8` (g8 adds `film-grain=8:film-grain-denoise=1`).
+
+**Girl Happy** (1965 film, grainy, 6.2 Mbit/s source MPEG-2)
+
+| Codec / settings | kbit/s | 96-min size | SSIM | PSNR dB | fps |
+|---|---|---|---|---|---|
+| x264 CRF 18 | 2586 | 1862 MB | 0.9853 | 43.07 | 198 |
+| x264 CRF 20 | 1857 | 1337 MB | 0.9819 | 42.00 | 179 |
+| x264 CRF 22 | 1335 | 961 MB | 0.9780 | 40.98 | 262 |
+| x265 CRF 20 | 2059 | 1482 MB | 0.9851 | 43.17 | 52 |
+| x265 CRF 22 | 1522 | 1096 MB | 0.9820 | 42.19 | 60 |
+| x265 CRF 24 | 1118 | 805 MB | 0.9781 | 41.21 | 66 |
+| AV1 p5 CRF 26 | 1152 | 829 MB | 0.9812 | 42.08 | 108 |
+| AV1 p5 CRF 30 | 859 | 618 MB | 0.9788 | 41.34 | 109 |
+| AV1 p5 CRF 34 | 651 | 469 MB | 0.9761 | 40.62 | 109 |
+| AV1 p4 CRF 30 | 892 | 642 MB | 0.9804 | 41.74 | 49 |
+| AV1 p5 CRF 26 grain 8 | 1109 | 798 MB | 0.9769 | 41.53 | 82 |
+| AV1 p5 CRF 30 grain 8 | 844 | 608 MB | 0.9746 | 40.88 | 81 |
+| AV1 p5 CRF 34 grain 8 | 651 | 469 MB | 0.9719 | 40.24 | 80 |
+
+**The Whitest Kids U Know** (2007, 8 Mbit/s source, clean video look)
+
+| Codec / settings | kbit/s | 22-min size | SSIM | PSNR dB | fps |
+|---|---|---|---|---|---|
+| x264 CRF 18 | 1254 | 207 MB | 0.9884 | 46.50 | 247 |
+| x264 CRF 20 | 785 | 129 MB | 0.9866 | 45.64 | 305 |
+| x264 CRF 22 | 513 | 85 MB | 0.9851 | 44.85 | 383 |
+| x265 CRF 20 | 658 | 109 MB | 0.9891 | 46.89 | 78 |
+| x265 CRF 22 | 458 | 76 MB | 0.9877 | 46.05 | 90 |
+| x265 CRF 24 | 328 | 54 MB | 0.9862 | 45.18 | 102 |
+| AV1 p5 CRF 26 | 370 | 61 MB | 0.9886 | 46.43 | 169 |
+| AV1 p5 CRF 30 | 291 | 48 MB | 0.9879 | 45.94 | 170 |
+| AV1 p5 CRF 34 | 230 | 38 MB | 0.9871 | 45.37 | 168 |
+| AV1 p4 CRF 30 | 284 | 47 MB | 0.9882 | 46.14 | 81 |
+| AV1 p5 CRF 26 grain 8 | 371 | 61 MB | 0.9848 | 45.57 | 110 |
+| AV1 p5 CRF 30 grain 8 | 300 | 49 MB | 0.9842 | 45.17 | 111 |
+| AV1 p5 CRF 34 grain 8 | 243 | 40 MB | 0.9834 | 44.70 | 111 |
+
+Findings:
+
+- AV1 p5 CRF 30 gives about the same SSIM as x264 CRF 20 to 22 at roughly 45 to 65 percent of the
+  bits (Girl Happy 859 vs 1335 to 1857 kbit/s; episode 291 vs 513 to 785). x265 sits between.
+- All of it is real-time or faster on this machine (AV1 p5 about 4.5x real time at 8 threads), so
+  preset 5 is affordable. Preset 4 is half the speed for no better size-for-quality; stay on 5.
+- Grain synthesis (film-grain 8, denoise on) gives about the same bitrate as grain 0 but lower SSIM and
+  PSNR, as expected, and costs about 25 percent speed. By eye on Girl Happy, grain 0 is visibly
+  smoother and waxier (skin and tree bark lose texture); grain 8 restores a film texture close to
+  the source, and x264 keeps the original grain at much higher bitrate. The bitrate did not drop
+  with grain on, because the denoise saves little at this CRF; the gain is perceptual only. On the
+  clean episode grain 8 adds a faint synthetic texture and no size change.
+- The episode is small at any setting (about 50 MB per 22 min at AV1 CRF 30), so a disc of
+  episodes shrinks from about 4.5 GB to under 1 GB.
+
+Recommended defaults:
+
+- **AV1 (default):** libsvtav1, 10-bit, preset 5, CRF 30, film-grain 8 with film-grain-denoise 1
+  (set 0 for clean video or when speed matters). CRF 26 is the "high quality" step, 34 the "small" step.
+- **H.264 fallback:** libx264, preset slow, tune film, CRF 20, yuv420p.
+- HEVC: not needed as a default; only use it where AV1 playback is missing and H.264 is too large.
+- No deinterlacing by default; detect per title with `idet`, and only apply `fieldmatch,decimate` or
+  `bwdif` when the title is hard-telecined or interlaced.
 
 ### 1. Disc analysis
 
