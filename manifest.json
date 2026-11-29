@@ -1,0 +1,21 @@
+[
+  {
+    "guid": "830d8210-e35b-4a7d-be0f-a70ad562bd1d",
+    "name": "DVD Menus",
+    "description": "Play DVD images and VIDEO_TS folders with their original menus.",
+    "overview": "Intros, animated menus, scene selection and extras, in the web client and the phone apps.",
+    "owner": "watswat5",
+    "category": "General",
+    "imageUrl": "",
+    "versions": [
+      {
+        "version": "0.1.0.0",
+        "changelog": "https://github.com/watswat5/Jellyfin-DVD/releases/tag/v0.1.0",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/watswat5/Jellyfin-DVD/releases/download/v0.1.0/jellyfin-dvd-menus_0.1.0.zip",
+        "checksum": "25bd7499bf40de35c734728dac0cedf7",
+        "timestamp": "2026-11-29T20:58:24Z"
+      }
+    ]
+  }
+]
