@@ -35,8 +35,10 @@ client                                   server
 ```json
 { "itemId": "...", "playable": true, "compressed": false,
   "versions": [
-    { "itemId": "...", "name": "GIRL_HAPPY", "compressed": false, "sizeBytes": 4413587456 },
-    { "itemId": "...", "name": "Girl Happy (1965)", "compressed": true, "codec": "av1", "sizeBytes": 651098763 } ] }
+    { "itemId": "...", "name": "GIRL_HAPPY", "compressed": false, "sizeBytes": 4413587456,
+      "audio": ["English (AC-3 1.0)"], "subtitles": ["English", "French"] },
+    { "itemId": "...", "name": "Girl Happy (1965)", "compressed": true, "codec": "av1", "sizeBytes": 651098763,
+      "audio": ["English (AC-3 1.0)"], "subtitles": ["English", "French"] } ] }
 ```
 Use `playable` to decide whether to offer "play with menus". `compressed` is true for a folder
 made by `dvdmenus-convert` (its titles play from compressed files, see below). `versions` lists
@@ -44,6 +46,9 @@ every copy of the disc the user can see, the primary one first: after each libra
 plugin makes DVD items with the same disc id (the MD5 of the IFO files, which a converted folder
 keeps byte for byte) versions of one title, as Jellyfin's "merge versions" does, with the
 original disc as the primary version. Open a session with the `itemId` of the copy to play.
+`audio` and `subtitles` name the tracks of the disc's main title (its longest) from the IFO
+files; the web client lists them on the item page in place of Jellyfin's own pickers, which only
+apply to Jellyfin's Play.
 
 ### `POST Sessions`
 Body on Jellyfin: `{ "itemId": "<guid>" }`. (The dev server takes `{ "path": "/server/path.iso" }`.)
