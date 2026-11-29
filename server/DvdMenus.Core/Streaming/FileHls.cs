@@ -43,6 +43,7 @@ public sealed class FileHls : IDisposable
     private readonly string _prefix;
     private readonly Queue<string> _lastErrors = new();
     private bool _disposed;
+    private volatile bool _served;
 
     private FileHls(Process process, ILogger log, string directory, string prefix, long offsetMs, int generation)
     {
@@ -144,7 +145,9 @@ public sealed class FileHls : IDisposable
 
         if (!burnIn)
         {
-            args.Add("-copyts");
+            // Keep the file's timestamps, and let audio start at the key frame as the copied
+            // video does (an AAC re-encode would otherwise be trimmed to the exact time).
+            args.AddRange(["-noaccurate_seek", "-copyts"]);
         }
 
         args.AddRange(["-i", file]);
@@ -208,12 +211,15 @@ public sealed class FileHls : IDisposable
     }
 
     /// <summary>
-    /// The playlist, once ffmpeg has written its first segment (waits up to about 15 s).
-    /// Null when there is none (ffmpeg failed).
+    /// The playlist. The first request waits until it holds <see cref="FirstPlaylistMs"/> of
+    /// segments or the whole file (at most about 15 s): hls.js reloads an unfinished playlist only
+    /// every target duration, and with long key frame intervals (AV1) a short first playlist
+    /// stalls playback. Null when there is none (ffmpeg failed).
     /// </summary>
     public async Task<string?> GetPlaylistAsync(CancellationToken cancellationToken)
     {
         string path = Path.Combine(_directory, PlaylistName);
+        string? last = null;
         for (int i = 0; i < 150; i++)
         {
             if (File.Exists(path))
@@ -223,7 +229,12 @@ public sealed class FileHls : IDisposable
                     string text = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
                     if (text.Contains("#EXTINF", StringComparison.Ordinal))
                     {
-                        return text;
+                        last = text;
+                        if (_served || text.Contains("#EXT-X-ENDLIST", StringComparison.Ordinal) || PlaylistMs(text) >= FirstPlaylistMs || Exited)
+                        {
+                            _served = true;
+                            return text;
+                        }
                     }
                 }
                 catch (IOException)
@@ -240,7 +251,32 @@ public sealed class FileHls : IDisposable
             await Task.Delay(100, cancellationToken).ConfigureAwait(false);
         }
 
-        return null;
+        _served |= last is not null;
+        return last;
+    }
+
+    /// <summary>How much a first playlist should hold before it is served.</summary>
+    public const long FirstPlaylistMs = 30_000;
+
+    private static long PlaylistMs(string playlist)
+    {
+        double seconds = 0;
+        foreach (var line in playlist.Split('\n'))
+        {
+            if (!line.StartsWith("#EXTINF:", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            int comma = line.IndexOf(',');
+            string value = comma > 8 ? line[8..comma] : line[8..];
+            if (double.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double d))
+            {
+                seconds += d;
+            }
+        }
+
+        return (long)(seconds * 1000);
     }
 
     /// <summary>Full path of one of this stream's files, or null if the name is not one of them.</summary>
@@ -334,13 +370,14 @@ public sealed class FileHls : IDisposable
             return 0;
         }
 
-        var args = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", Ms(startMs), "-copyts", "-i", file, "-map", "0:v:0" };
+        // The same seek as Start (an input -t: an output limit would count from 0, not from the start).
+        var args = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", Ms(startMs), "-t", "2", "-noaccurate_seek", "-copyts", "-i", file, "-map", "0:v:0" };
         if (audioIndex >= 0)
         {
             args.AddRange(["-map", $"0:a:{audioIndex}"]);
         }
 
-        args.AddRange(["-c", "copy", "-t", "1", "-f", "framecrc", "-"]);
+        args.AddRange(["-c", "copy", "-f", "framecrc", "-"]);
         string output = RunToEnd(ffmpegPath, args);
 
         // "#tb 0: 1/1000" lines, then "stream, dts, pts, duration, size, crc" per packet.
