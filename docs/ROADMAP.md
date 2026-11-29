@@ -26,12 +26,15 @@ client, which brings its on-screen controls, resume and watched state, and remot
 
 ## 0.4: make it comfortable
 
-- [ ] Try the official Android and iOS apps on real devices; fix what touch and small screens need.
+- [x] Official Android app on a real device (works).
+- [ ] Official iOS app on a real device.
 - [ ] Try a range of commercial discs; collect and fix the oddities (multi-angle, seamless
       branching, discs that rely on player region or parental settings).
 - [ ] Settings page in the Jellyfin dashboard (languages, session limit, ffmpeg).
-- [ ] Publish a plugin repository manifest so the plugin installs from the Jellyfin catalogue UI.
-- [ ] CI builds for the plugin zip.
+- [x] Bundle libdvdnav for Linux (x64, arm64), Windows (x64) and macOS (arm64, x64).
+- [ ] Publish a plugin repository manifest so the plugin installs from the Jellyfin catalogue UI
+      (workflow and `tools/update-manifest.py` written; first release pending).
+- [ ] CI builds for the plugin zip (`.github/workflows/build.yml`, not run yet).
 
 ## 0.5: the original look
 
@@ -48,8 +51,13 @@ client, which brings its on-screen controls, resume and watched state, and remot
 - [ ] Sideloadable debug builds from CI.
 - [ ] Offer the protocol to other native clients (Swiftfin, Findroid, Kodi add-on).
 
+## Later: compact discs that keep their menus
+
+- [ ] A DVD ripping page: insert a physical disc and choose Original (an exact ISO) or Compressed
+      (about a fifth of the size, AV1 or H.264, original menus, correctly labelled tracks).
+      Existing ISOs can be compressed the same way ([plan](CONVERT-PLAN.md)).
+
 ## Later, maybe
 
-- Bundle libdvdnav for common platforms so nothing has to be installed on the server.
 - Lower latency transport (WebRTC or low-latency HLS) if one second after a button press feels slow.
 - Blu-ray menus. Different engine (libbluray, HDMV; BD-J needs a Java runtime), same protocol idea.
