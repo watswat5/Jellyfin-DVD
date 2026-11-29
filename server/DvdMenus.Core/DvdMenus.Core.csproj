@@ -14,6 +14,11 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="dvdmenus-convert" />
+    <InternalsVisibleTo Include="DvdMenus.Convert.Tests" />
+  </ItemGroup>
+
   <!-- The web client is embedded so every host (Jellyfin plugin, dev server) serves the same files. -->
   <ItemGroup>
     <EmbeddedResource Include="../../clients/web/dvdmenus.js" LogicalName="web/dvdmenus.js" />

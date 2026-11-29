@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>DvdMenus.Convert</RootNamespace>
+    <AssemblyName>dvdmenus-convert</AssemblyName>
+    <Version>0.1.0</Version>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <InternalsVisibleTo Include="DvdMenus.Convert.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../DvdMenus.Core/DvdMenus.Core.csproj" />
+  </ItemGroup>
+
+  <!-- The bundled libdvdnav, as in the plugin (built by native/build.sh). -->
+  <ItemGroup>
+    <None Include="../../native/out/**/*" Link="runtimes/%(RecursiveDir)native/%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Viewer/web/**/*" LogicalName="viewer/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

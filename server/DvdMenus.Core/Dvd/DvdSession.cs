@@ -22,7 +22,8 @@ public sealed class DvdSession : IDisposable
 {
     private const int PaceLeadMs = 1500;
     private const int MaxConsecutiveFailures = 4;
-    private const long MaxPtmGap = 9000; // 100 ms in 90 kHz ticks
+    /// <summary>A VOBU timestamp jump larger than this (100 ms in 90 kHz ticks) starts a new continuous run.</summary>
+    public const long MaxPtmGap = 9000;
 
     private static ReadOnlySpan<byte> SequenceHeader => [0x00, 0x00, 0x01, 0xB3];
 

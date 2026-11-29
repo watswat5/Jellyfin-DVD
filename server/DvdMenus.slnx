@@ -1,4 +1,6 @@
 <Solution>
+  <Project Path="DvdMenus.Convert.Tests/DvdMenus.Convert.Tests.csproj" />
+  <Project Path="DvdMenus.Convert/DvdMenus.Convert.csproj" />
   <Project Path="DvdMenus.Core/DvdMenus.Core.csproj" />
   <Project Path="DvdMenus.DevServer/DvdMenus.DevServer.csproj" />
   <Project Path="Jellyfin.Plugin.DvdMenus/Jellyfin.Plugin.DvdMenus.csproj" />
