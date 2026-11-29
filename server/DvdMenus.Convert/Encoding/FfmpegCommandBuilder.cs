@@ -14,13 +14,24 @@ public static class FfmpegCommandBuilder
     /// Arguments that encode one cell run, fed as an MPEG program stream on stdin, to a Matroska part.
     /// </summary>
     /// <param name="keyframeTimes">Times in the part (not the title) at which a keyframe is forced.</param>
-    public static List<string> Part(PlannedTitle t, CellRun run, EncoderSettings s, string output, IReadOnlyList<TimeSpan> keyframeTimes)
+    /// <param name="probeBytes">ffmpeg's probe window in bytes; 0 for the default 64M. Larger when a kept stream starts late in the run.</param>
+    /// <param name="analyzeMicroseconds">ffmpeg's analyse duration; 0 for the default 120 s.</param>
+    public static List<string> Part(
+        PlannedTitle t,
+        CellRun run,
+        EncoderSettings s,
+        string output,
+        IReadOnlyList<TimeSpan> keyframeTimes,
+        long probeBytes = 0,
+        long analyzeMicroseconds = 0)
     {
         ArgumentNullException.ThrowIfNull(run);
         var a = new List<string>
         {
             "-hide_banner", "-nostats", "-loglevel", "warning", "-progress", "pipe:2", "-y",
-            "-fflags", "+genpts", "-probesize", "64M", "-analyzeduration", "120M"
+            "-fflags", "+genpts",
+            "-probesize", probeBytes > 0 ? probeBytes.ToString(CultureInfo.InvariantCulture) : "64M",
+            "-analyzeduration", analyzeMicroseconds > 0 ? analyzeMicroseconds.ToString(CultureInfo.InvariantCulture) : "120M"
         };
 
         var subs = t.Subtitles.Where(x => x.Keep).ToList();
@@ -46,10 +57,6 @@ public static class FfmpegCommandBuilder
         }
 
         a.AddRange(["-vf", VideoFilter(t)]);
-        if (t.Content == ContentType.SoftTelecine)
-        {
-            a.AddRange(["-r", "24000/1001"]);
-        }
 
         if (s.Codec == Codec.Av1)
         {
@@ -174,7 +181,10 @@ public static class FfmpegCommandBuilder
         string? chain = t.Content switch
         {
             ContentType.Film => "fieldmatch=order=auto:combmatch=full,yadif=deint=interlaced" + (pal ? "" : ",decimate"),
-            ContentType.SoftTelecine or ContentType.Progressive => null,
+            // The fps filter, not the -r output option: -r makes the first frame time 0 whatever its
+            // timestamp, which puts the video up to a few frames ahead of the audio.
+            ContentType.SoftTelecine => pal ? null : "fps=24000/1001",
+            ContentType.Progressive => null,
             _ => "bwdif=mode=send_field:deint=all"
         };
         string dar = t.Video.Widescreen ? "setdar=16/9" : "setdar=4/3";

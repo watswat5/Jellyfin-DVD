@@ -27,7 +27,7 @@ public sealed record EncoderSettings
 {
     public Codec Codec { get; init; } = Codec.Av1;
 
-    /// <summary>Null means the codec's default (AV1 30, H.264 19).</summary>
+    /// <summary>Null means the codec's default (AV1 30, H.264 20).</summary>
     public int? Crf { get; init; }
 
     /// <summary>Null means the codec's default (SVT-AV1 5, x264 "slow").</summary>
@@ -42,7 +42,7 @@ public sealed record EncoderSettings
 
     public string FfmpegPath { get; init; } = "ffmpeg";
 
-    public int EffectiveCrf => Crf ?? (Codec == Codec.Av1 ? 30 : 19);
+    public int EffectiveCrf => Crf ?? (Codec == Codec.Av1 ? 30 : 20);
 
     public string EffectivePreset => Preset?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? (Codec == Codec.Av1 ? "5" : "slow");
 }
