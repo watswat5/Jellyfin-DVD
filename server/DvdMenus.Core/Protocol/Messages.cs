@@ -329,6 +329,13 @@ public sealed class InputMessage
     [JsonPropertyName("stream")]
     public int? Stream { get; set; }
 
+    /// <summary>
+    /// For "position" and "ended": the <see cref="MediaHandoff.Generation"/> the player is
+    /// playing. The server ignores reports for a stream it has replaced. Optional.
+    /// </summary>
+    [JsonPropertyName("generation")]
+    public int? Generation { get; set; }
+
     /// <summary>For "seek": 0..1 through the current title.</summary>
     [JsonPropertyName("fraction")]
     public double? Fraction { get; set; }

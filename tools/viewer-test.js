@@ -183,6 +183,7 @@ async function main() {
         await page.waitFor('` opens the debug panel', "!document.getElementById('debug').classList.contains('hidden')", 3000);
 
         // ---- choose a title
+        await page.eval('window.viewer.maxDriftMs = 0; window.viewer.maxLagMs = 0');
         let chosenAt;
         if (args.keys) {
             const keys = args.keys.split(',');
@@ -228,11 +229,15 @@ async function main() {
         const deadline = Date.now() + duration + 60000;
         while (Date.now() < deadline) {
             const s = await page.eval(`(() => { const v = window.viewer; const l = v.left; const d = v.debug;
-                return { media: !!(l.state && l.state.media), t: l.media ? l.mediaTimeMs() : null, ended: l.mediaVideo.ended,
-                         drift: d && d.source === 'file' && !d.endRequested && d.positionAgeMs < 1500 ? d.driftMs : null,
+                return { media: !!(l.state && l.state.media), g: l.media && l.media.generation, t: l.media ? l.mediaTimeMs() : null, ended: l.mediaVideo.ended,
+                         drift: d && d.source === 'file' && !d.catchingUp && d.positionAgeMs < 1500 ? d.driftMs : null,
                          maxDrift: v.maxDriftMs, maxLag: v.maxLagMs, chapter: l.state && l.state.chapter }; })()`);
             if (!s.media) { break; }
-            if (s.drift !== null) { samples++; worstDrift = Math.max(worstDrift, Math.abs(s.drift)); }
+            if (s.drift !== null) {
+                samples++;
+                worstDrift = Math.max(worstDrift, Math.abs(s.drift));
+                if (s.drift !== 0) { log(`note  drift ${s.drift} ms: ${await page.eval('JSON.stringify(window.viewer.debug, (k, v) => k === "events" ? undefined : v)')}`); }
+            }
             worstLag = Math.max(worstLag, s.maxLag);
             worstDrift = Math.max(worstDrift, s.maxDrift);
             if (s.ended && endedAt === null) { endedAt = Date.now(); }

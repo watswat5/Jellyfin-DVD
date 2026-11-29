@@ -90,6 +90,13 @@ public sealed class ConvertedTitleFollower
     /// <summary>File time of the VOBU the VM is in (from index.json's vobus), or null before its first NAV pack.</summary>
     public long? VmFileMs => _vmIndex >= 0 ? _ms[_vmIndex] : null;
 
+    /// <summary>
+    /// True while the VM has not yet reached the VOBU of the last reported position (between a
+    /// report and the pump reading or seeking to it), or is running out the chain after the end.
+    /// <see cref="DriftMs"/> only means something when this is false.
+    /// </summary>
+    public bool CatchingUp => Active && (_vmIndex != _target || EndRequested);
+
     /// <summary>File time where the VOBU the VM is in ends (where the next starts), or null.</summary>
     public long? VmFileEndMs => _vmIndex < 0 ? null : _vmIndex + 1 < _ms.Length ? Math.Max(_ms[_vmIndex], _ms[_vmIndex + 1]) : Math.Max(_ms[_vmIndex], DurationMs);
 

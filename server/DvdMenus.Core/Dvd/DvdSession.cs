@@ -1473,6 +1473,14 @@ public sealed class DvdSession : IDisposable
         var follower = _follower!;
         var title = follower.Title!;
         long now = follower.PositionMs;
+        if (action is "position" or "ended" && input.Generation is int g && g != _mediaGeneration)
+        {
+            // Sent for a stream that has been replaced (another chain, a restart): requests can
+            // overtake each other, and it would move the VM in the wrong file.
+            Note($"ignored a stale {action} for g{g}");
+            return true;
+        }
+
         switch (action)
         {
             case "position":
@@ -1725,6 +1733,7 @@ public sealed class DvdSession : IDisposable
             PositionAgeMs = f.Active ? positionAge : null,
             VmFileEndMs = f.Active ? f.VmFileEndMs : null,
             DriftMs = f.Active ? f.DriftMs : null,
+            CatchingUp = f.CatchingUp,
             Seeks = f.Seeks,
             EndRequested = f.EndRequested,
             Cc = _currentCc,
@@ -1816,6 +1825,9 @@ public sealed record DebugSnapshot
     /// screen; see <see cref="ConvertedTitleFollower.DriftMs"/>).
     /// </summary>
     public long? DriftMs { get; init; }
+
+    /// <summary>The VM has not reached the reported position yet; <see cref="DriftMs"/> is not settled.</summary>
+    public bool CatchingUp { get; init; }
 
     /// <summary>Seeks the follower made in this title.</summary>
     public int Seeks { get; init; }

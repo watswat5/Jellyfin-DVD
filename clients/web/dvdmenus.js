@@ -668,14 +668,14 @@
             this.reportEnded();
             return;
         }
-        this.send({ action: 'position', timeMs: Math.round(t) });
+        this.send({ action: 'position', timeMs: Math.round(t), generation: this.media.generation });
     };
 
     DvdMenuPlayer.prototype.reportEnded = function () {
         if (!this.media || this.mediaEnded === this.media.generation) { return; }
         this.mediaEnded = this.media.generation;
         this.onEvent('media ended at ' + Math.round(this.mediaTimeMs()) + ' ms');
-        this.send({ action: 'ended' });
+        this.send({ action: 'ended', generation: this.media.generation });
     };
 
     /**
@@ -689,7 +689,7 @@
         var made = video.seekable.length ? media.offsetMs + video.seekable.end(video.seekable.length - 1) * 1000 : media.offsetMs;
         if (target >= media.offsetMs && (target < made - 1000 || made >= media.durationMs - 1000)) {
             this.mediaVideo.currentTime = (target - media.offsetMs) / 1000;
-            this.send({ action: 'position', timeMs: Math.round(target) });
+            this.send({ action: 'position', timeMs: Math.round(target), generation: media.generation });
         } else {
             this.pendingSeek = target;
             this.seekAt = Date.now();
