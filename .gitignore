@@ -10,3 +10,5 @@ __pycache__/
 # local Docker setup
 .env
 data/
+native/work/
+native/out/

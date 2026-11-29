@@ -24,7 +24,8 @@ play HLS and send HTTP requests can implement it:
 | Client | How | Status |
 | --- | --- | --- |
 | Web browser | script added to the Jellyfin web client | working |
-| Official Android / iOS phone apps | same script (those apps show the web client) | should work, not yet tried on a device |
+| Official Android app | same script (the app shows the web client) | working (tested on a Galaxy Z Flip6) |
+| Official iOS app | same script | should work, not yet tried on a device |
 | Android TV | fork of the official app speaking the same protocol | [planned](clients/androidtv/README.md) |
 
 More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Plans: [docs/ROADMAP.md](docs/ROADMAP.md)
@@ -54,7 +55,7 @@ to update. Settings and the library database live in `./data` and are kept.
 What the image contains ([docker/Dockerfile](docker/Dockerfile)):
 
 - the official `jellyfin/jellyfin` image, unchanged apart from the additions below;
-- libdvdnav, the DVD engine;
+- libdvdnav, the DVD engine (from Debian; the plugin zip also carries its own copy);
 - the plugin, built from this repository and copied into Jellyfin's data folder at every start;
 - one line added to the web client so it loads the DVD Menus script. No extra plugin is needed.
 
@@ -69,23 +70,31 @@ docker build -f docker/Dockerfile -t jellyfin-dvd-menus .
 
 Pick the Jellyfin version with `--build-arg JELLYFIN_TAG=12.4` (12.4 or newer).
 
-## Manual install (no Docker)
+## Install into an existing Jellyfin
 
-Requirements:
+Works with Jellyfin **12.4** or newer on Linux (x64, arm64), Windows (x64) and macOS (Apple
+Silicon, Intel). The DVD engine, libdvdnav, is included in the plugin, so nothing else has to be
+installed on the server.
 
-- Jellyfin **12.4** or newer (the plugin targets .NET 10).
-- **libdvdnav** installed where the server runs. Debian/Ubuntu: `apt install libdvdnav4`.
-
-Steps:
-
-1. Build and package: `tools/package-plugin.sh` (needs the .NET 10 SDK). It writes `dist/jellyfin-dvd-menus_<version>.zip`.
-2. Unzip into `<jellyfin data folder>/plugins/DvdMenus_<version>/` and restart Jellyfin.
-3. Make the web client load the script, one of:
+1. Get the plugin, one of:
+   - From the plugin repository: in Jellyfin go to Dashboard → Plugins → Repositories, add
+     `https://raw.githubusercontent.com/watswat5/Jellyfin-DVD/main/manifest.json`, then install
+     DVD Menus from the catalogue and restart Jellyfin.
+   - From a release: download the zip from the
+     [releases page](https://github.com/watswat5/Jellyfin-DVD/releases), unzip it into
+     `<jellyfin data folder>/plugins/DvdMenus_<version>/` and restart Jellyfin.
+   - From source: `native/build-all.sh` (Docker; Linux and Windows libraries) and
+     `tools/package-plugin.sh` (.NET 10 SDK) write `dist/jellyfin-dvd-menus_<version>.zip`.
+2. Make the web client load the script, one of:
    - Run `docker/patch-web.sh <jellyfin-web folder>` (on Debian/Ubuntu packages that folder is
      usually `/usr/share/jellyfin/web`). Repeat after each Jellyfin update.
    - Or install the [JavaScript Injector](https://github.com/n00bcodr/Jellyfin-JavaScript-Injector)
      plugin. DVD Menus registers itself with it at startup.
-4. Open a DVD item in your library and press the disc button next to Play.
+3. Open a DVD item in your library and press the disc button.
+
+The plugin uses its own copy of libdvdnav first and falls back to one installed on the system
+(for example on a platform the zip has no copy for). How the copies are built:
+[native/build.sh](native/build.sh); versions and checksums: [native/versions.env](native/versions.env).
 
 ## Encrypted discs
 

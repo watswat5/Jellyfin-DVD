@@ -58,30 +58,84 @@ internal static class LibDvdNav
             return IntPtr.Zero;
         }
 
-        foreach (var candidate in Candidates)
-        {
-            if (NativeLibrary.TryLoad(candidate, assembly, path, out var handle))
-            {
-                return handle;
-            }
-        }
-
-        return IntPtr.Zero; // fall through to the default probing, which raises DllNotFoundException
+        return TryLoad(assembly, path, out var handle) ? handle : IntPtr.Zero;
+        // IntPtr.Zero falls through to the default probing, which raises DllNotFoundException
     }
 
     /// <summary>Returns null when the library loads, otherwise a human-readable reason.</summary>
     public static string? ProbeAvailability()
     {
+        if (TryLoad(typeof(LibDvdNav).Assembly, null, out _))
+        {
+            return null;
+        }
+
+        return BundledPath(typeof(LibDvdNav).Assembly) is { } bundled
+            ? $"libdvdnav could not be loaded from {bundled} or from the system."
+            : $"This plugin has no libdvdnav for {RuntimeInformation.RuntimeIdentifier} ({RuntimeInformation.ProcessArchitecture}). " +
+              "Install libdvdnav on the server (Debian/Ubuntu: apt install libdvdnav4) and restart.";
+    }
+
+    /// <summary>The copy shipped in the plugin's <c>runtimes/&lt;rid&gt;/native</c> folder wins over a system one.</summary>
+    private static bool TryLoad(Assembly assembly, DllImportSearchPath? path, out IntPtr handle)
+    {
+        if (BundledPath(assembly) is { } bundled && NativeLibrary.TryLoad(bundled, out handle))
+        {
+            return true;
+        }
+
         foreach (var candidate in Candidates)
         {
-            if (NativeLibrary.TryLoad(candidate, typeof(LibDvdNav).Assembly, null, out _))
+            if (NativeLibrary.TryLoad(candidate, assembly, path, out handle))
             {
-                return null;
+                return true;
             }
         }
 
-        return "libdvdnav was not found on the server. Install it (Debian/Ubuntu: apt install libdvdnav4) and restart.";
+        handle = IntPtr.Zero;
+        return false;
     }
+
+    private static string? BundledPath(Assembly assembly)
+    {
+        string arch = RuntimeInformation.ProcessArchitecture switch
+        {
+            Architecture.X64 => "x64",
+            Architecture.Arm64 => "arm64",
+            _ => string.Empty
+        };
+        (string os, string file) = OperatingSystem.IsWindows() ? ("win", "libdvdnav-4.bin") // not .dll: Jellyfin would try to load it as an assembly
+            : OperatingSystem.IsMacOS() ? ("osx", "libdvdnav.4.dylib")
+            : OperatingSystem.IsLinux() ? ("linux", "libdvdnav.so.4")
+            : (string.Empty, string.Empty);
+        string directory = Path.GetDirectoryName(assembly.Location) ?? string.Empty;
+        if (arch.Length == 0 || os.Length == 0 || directory.Length == 0)
+        {
+            return null;
+        }
+
+        string candidate = Path.Combine(directory, "runtimes", $"{os}-{arch}", "native", file);
+        return File.Exists(candidate) ? candidate : null;
+    }
+
+    /// <summary>
+    /// Frees memory libdvdnav allocated with malloc. On Windows that is the C runtime's heap, not
+    /// the one <see cref="Marshal.FreeHGlobal"/> uses; the bundled DLL is built against msvcrt.
+    /// </summary>
+    public static void Free(IntPtr memory)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            MsvcrtFree(memory);
+        }
+        else
+        {
+            Marshal.FreeHGlobal(memory); // free() on Linux and macOS
+        }
+    }
+
+    [DllImport("msvcrt", EntryPoint = "free", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void MsvcrtFree(IntPtr memory);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     public static extern int dvdnav_open(out IntPtr handle, [MarshalAs(UnmanagedType.LPUTF8Str)] string path);

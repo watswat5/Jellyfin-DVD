@@ -175,7 +175,7 @@ public sealed class DvdVm : IDisposable
         }
         finally
         {
-            Marshal.FreeHGlobal(times); // free() on the platforms libdvdnav is used on here
+            LibDvdNav.Free(times);
         }
     }
 

@@ -18,6 +18,12 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
+  <!-- libdvdnav built by native/build.sh, shipped as runtimes/<rid>/native/ (see DvdMenus.Core's LibDvdNav). -->
+  <ItemGroup>
+    <None Include="../../native/out/**/*" Link="runtimes/%(RecursiveDir)native/%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="../DvdMenus.Core/DvdMenus.Core.csproj" />
   </ItemGroup>
