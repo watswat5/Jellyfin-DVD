@@ -185,7 +185,8 @@ async function main() {
         // ---- choose a title
         let chosenAt;
         if (args.keys) {
-            for (const k of args.keys.split(',')) {
+            const keys = args.keys.split(',');
+            for (const [i, k] of keys.entries()) {
                 if (k === 'wait') { await sleep(2000); continue; }
                 if (k.startsWith('button:')) {
                     const n = Number(k.slice(7));
@@ -197,7 +198,7 @@ async function main() {
                     chosenAt = Date.now();
                     await page.key(k);
                 }
-                await sleep(700);
+                if (i < keys.length - 1) { await sleep(700); }
             }
             log(`keys  ${args.keys}`);
         } else {
@@ -264,19 +265,22 @@ async function main() {
             if (t < 5000) { throw new Error(`the subtitled stream should carry on where it was, not at ${t} ms`); }
             await page.screenshot(shot('subtitles'));
             await page.eval("window.viewer.left.send({ action: 'subtitle', stream: 0 })");
-            await page.waitFor('subtitles off goes back to the copied stream', `${P} && window.viewer.left.media.subtitleTrack === 0 && !window.viewer.left.mediaVideo.paused`, 30000);
+            await page.waitFor('subtitles off goes back to the copied stream', `${P} && window.viewer.left.media.subtitleTrack === 0 && window.viewer.left.mediaReady && !window.viewer.left.mediaVideo.paused`, 30000);
         }
 
         if (args.source) {
             await page.eval("document.getElementById('compare').click()");
             await page.waitFor('the source player opens', "window.viewer.right && window.viewer.right.state && window.viewer.right.state.domain !== 'firstplay'", 30000);
+            await page.waitFor('the left player is well into the title', `${P} && window.viewer.left.mediaReady && window.viewer.left.mediaTimeMs() > 8000`, 20000);
             await page.eval("document.getElementById('sync').click()");
+            await sleep(1000);
             await page.waitFor('sync to left puts the source at the same title and time',
                 "window.viewer.right.state.domain === 'title' && window.viewer.right.state.title === window.viewer.left.state.title && " +
                 "Math.abs(window.viewer.right.currentTimeMs() - window.viewer.left.currentTimeMs()) < 3000", 30000);
-            await sleep(3000);
+            await sleep(6000); // past the source player's own pending-seek display
             const gap = await page.eval('Math.round(window.viewer.right.currentTimeMs() - window.viewer.left.currentTimeMs())');
             log(`info  source - converted clock after sync: ${gap} ms`);
+            if (Math.abs(gap) > 3000) { throw new Error(`after sync the source is ${gap} ms away`); }
             await page.screenshot(shot('compare'));
         }
 
