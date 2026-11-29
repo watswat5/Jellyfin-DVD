@@ -160,7 +160,8 @@ public sealed class TitleEncodeJob
         string dir = Path.Combine(_workDir, Path.GetFileNameWithoutExtension(t.FileName));
         for (int i = 0; i < t.Runs.Count; i++)
         {
-            var job = new PartJob(t, i, _settings, Path.Combine(dir, $"part-{i:00}.mkv"), () => _openVobs(t.Vts));
+            var job = new PartJob(t, i, _settings, Path.Combine(dir, $"part-{i:00}.mkv"), () => _openVobs(t.Vts),
+                FirstPts: PartEncoder.FirstPts(t, t.Runs[i], () => _openVobs(t.Vts)));
             var range = VobFeeder.RangesOf(t.Runs[i]);
             yield return $"# {t.FileName} part {i + 1}/{t.Runs.Count}: cells {string.Join(',', t.Runs[i].CellNumbers)}, sectors {string.Join(' ', range.Select(r => $"{r.First}-{r.Last}"))} on stdin";
             yield return FfmpegCommandBuilder.ToShellString([_settings.FfmpegPath, .. PartEncoder.Arguments(job, job.Output)]);
@@ -289,7 +290,8 @@ public sealed class TitleEncodeJob
 
             var (probe, analyze) = ProbeWindow(t, run, presence[i]);
             _progress.Stage(name, t.Runs.Count > 1 ? $"encoding part {i + 1}/{t.Runs.Count}" : "encoding");
-            var job = new PartJob(t, i, _settings, file, () => _openVobs(t.Vts), probe, analyze);
+            long? origin = await Task.Run(() => PartEncoder.FirstPts(t, run, () => _openVobs(t.Vts)), ct).ConfigureAwait(false);
+            var job = new PartJob(t, i, _settings, file, () => _openVobs(t.Vts), probe, analyze, origin);
             double offset = before;
             var result = await PartEncoder.EncodeAsync(job, (s, speed) => _progress.Progress(name, offset + s, speed), ct).ConfigureAwait(false);
             state.MarkPartDone(new PartRecord(

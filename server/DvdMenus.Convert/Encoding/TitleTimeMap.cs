@@ -16,8 +16,9 @@ public sealed record PartTiming(long OffsetMs, long FirstPts, long StartTimeMs);
 /// </summary>
 public static class TitleTimeMap
 {
-    /// <summary>Keyframe times for a part: the start of each cell of the run, relative to the run's first VOBU.</summary>
-    public static List<TimeSpan> KeyframeTimes(CellRun run)
+    /// <summary>Keyframe times for a part: the start of each cell of the run, in part time.</summary>
+    /// <param name="origin">The input PTS that becomes time 0 of the part (<see cref="FeedResult.FirstPts"/>); the run's first VOBU start when null.</param>
+    public static List<TimeSpan> KeyframeTimes(CellRun run, long? origin = null)
     {
         ArgumentNullException.ThrowIfNull(run);
         var result = new List<TimeSpan> { TimeSpan.Zero };
@@ -26,7 +27,7 @@ public static class TitleTimeMap
             return result;
         }
 
-        uint first = run.Vobus[0].StartPtm;
+        long first = origin ?? run.Vobus[0].StartPtm;
         foreach (var cell in run.Cells.Skip(1))
         {
             int i = run.Vobus.ToList().FindIndex(x => x.Sector >= cell.FirstSector && x.Sector <= cell.LastSector);
@@ -37,7 +38,7 @@ public static class TitleTimeMap
 
             var v = run.Vobus[i];
 
-            var t = TimeSpan.FromSeconds(Math.Max(0, (long)v.StartPtm - first) / 90000.0);
+            var t = TimeSpan.FromSeconds(Math.Max(0, v.StartPtm - first) / 90000.0);
             if (t > result[^1])
             {
                 result.Add(t);

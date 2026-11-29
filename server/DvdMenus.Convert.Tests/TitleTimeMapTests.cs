@@ -87,6 +87,9 @@ public class TitleTimeMapTests
         var (t, _) = TwoRuns();
         Assert.Equal([TimeSpan.Zero, TimeSpan.FromSeconds(10)], TitleTimeMap.KeyframeTimes(t.Runs[0]));
         Assert.Equal([TimeSpan.Zero], TitleTimeMap.KeyframeTimes(t.Runs[1]));
+
+        // ffmpeg's time 0 is the first PTS fed, here 0.1 s before the run's first VOBU.
+        Assert.Equal([TimeSpan.Zero, TimeSpan.FromSeconds(10.1)], TitleTimeMap.KeyframeTimes(t.Runs[0], 1000 - 9000));
     }
 
     [Fact]
