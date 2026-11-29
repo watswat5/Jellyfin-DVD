@@ -1,4 +1,6 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace DvdMenus.Core.Disc;
 
@@ -28,15 +30,192 @@ public sealed class ConvertedDisc
     public List<ConvertedTitle> Titles { get; set; } = [];
 
     /// <summary>True if <paramref name="folder"/> has dvdmenus/index.json.</summary>
-    public static bool IsConvertedFolder(string folder) => throw new NotImplementedException();
+    public static bool IsConvertedFolder(string folder) => File.Exists(Path.Combine(folder, IndexFile));
 
-    public static ConvertedDisc Load(string folder) => throw new NotImplementedException();
+    /// <summary>Reads dvdmenus/index.json; throws <see cref="InvalidDataException"/> if it is unreadable or unsupported.</summary>
+    public static ConvertedDisc Load(string folder)
+    {
+        var path = Path.Combine(folder, IndexFile);
+        ConvertedDisc? disc;
+        try
+        {
+            using var stream = File.OpenRead(path);
+            disc = JsonSerializer.Deserialize(stream, ConvertedDiscJsonContext.Default.ConvertedDisc);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException($"{path}: invalid JSON: {ex.Message}", ex);
+        }
+
+        if (disc is null)
+        {
+            throw new InvalidDataException($"{path}: empty index.");
+        }
+
+        if (disc.Format != CurrentFormat)
+        {
+            throw new InvalidDataException($"{path}: unsupported format {disc.Format} (expected {CurrentFormat}).");
+        }
+
+        return disc;
+    }
 
     /// <summary>Writes index.json atomically (temp file, then rename).</summary>
-    public void Save(string folder) => throw new NotImplementedException();
+    public void Save(string folder)
+    {
+        var path = Path.Combine(folder, IndexFile);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = path + ".tmp";
+        using (var stream = File.Create(temp))
+        {
+            JsonSerializer.Serialize(stream, this, ConvertedDiscJsonContext.Default.ConvertedDisc);
+            stream.Flush(true);
+        }
+
+        File.Move(temp, path, overwrite: true);
+    }
 
     /// <summary>Internal consistency; returns the problems found, empty when valid.</summary>
-    public IReadOnlyList<string> Validate() => throw new NotImplementedException();
+    public IReadOnlyList<string> Validate()
+    {
+        var problems = new List<string>();
+        if (Format != CurrentFormat)
+        {
+            problems.Add($"Unsupported format {Format}.");
+        }
+
+        for (var i = 0; i < Files.Count; i++)
+        {
+            var f = Files[i];
+            if (f.Stored is not (StoredAs.File or StoredAs.Nav))
+            {
+                problems.Add($"File {f.Name}: unknown stored kind '{f.Stored}'.");
+            }
+
+            if (f.Blocks < 0 || f.FirstSector < 0)
+            {
+                problems.Add($"File {f.Name}: negative extent.");
+            }
+
+            if (i > 0)
+            {
+                var p = Files[i - 1];
+                if (f.FirstSector < p.FirstSector)
+                {
+                    problems.Add($"File {f.Name}: files are not sorted by first sector.");
+                }
+                else if (f.FirstSector < p.FirstSector + p.Blocks)
+                {
+                    problems.Add($"File {f.Name}: overlaps {p.Name}.");
+                }
+            }
+        }
+
+        foreach (var t in Titles)
+        {
+            var who = $"Title VTS {t.Vts} PGC {t.Pgc}";
+            if (t.Mode == TitleModes.Compressed)
+            {
+                if (string.IsNullOrEmpty(t.File))
+                {
+                    problems.Add($"{who}: compressed title has no file.");
+                }
+            }
+            else if (t.Mode == TitleModes.Original)
+            {
+                if (t.File is not null)
+                {
+                    problems.Add($"{who}: original title must not have a file.");
+                }
+            }
+            else
+            {
+                problems.Add($"{who}: unknown mode '{t.Mode}'.");
+            }
+
+            ValidateCells(t, who, problems);
+
+            for (var i = 1; i < t.Chapters.Count; i++)
+            {
+                if (t.Chapters[i] < t.Chapters[i - 1])
+                {
+                    problems.Add($"{who}: chapter {i + 1} starts before chapter {i}.");
+                }
+            }
+
+            ValidateTracks(t.Audio, "audio", who, problems);
+            ValidateTracks(t.Subtitles, "subtitle", who, problems);
+        }
+
+        return problems;
+    }
+
+    private static void ValidateCells(ConvertedTitle t, string who, List<string> problems)
+    {
+        ConvertedCell? prev = null;
+        foreach (var c in t.Cells)
+        {
+            var cw = $"{who} cell {c.Cell}";
+            if (c.FirstSector > c.LastSector)
+            {
+                problems.Add($"{cw}: first sector {c.FirstSector} is after last sector {c.LastSector}.");
+            }
+
+            if (prev is not null)
+            {
+                if (c.FirstSector <= prev.LastSector)
+                {
+                    problems.Add($"{cw}: sectors are not in increasing order.");
+                }
+
+                if (c.FileStartMs < prev.FileEndMs)
+                {
+                    problems.Add($"{cw}: file times go backwards.");
+                }
+            }
+
+            if (c.FileStartMs > c.FileEndMs)
+            {
+                problems.Add($"{cw}: start time is after end time.");
+            }
+
+            long[]? last = null;
+            foreach (var v in c.Vobus)
+            {
+                if (v is null || v.Length != 2)
+                {
+                    problems.Add($"{cw}: a VOBU entry is not a [sector, ms] pair.");
+                    last = null;
+                    continue;
+                }
+
+                if (last is not null && (v[0] <= last[0] || v[1] < last[1]))
+                {
+                    problems.Add($"{cw}: VOBU entries are not increasing.");
+                }
+
+                last = v;
+            }
+
+            prev = c;
+        }
+    }
+
+    private static void ValidateTracks(List<ConvertedTrack> tracks, string kind, string who, List<string> problems)
+    {
+        foreach (var tr in tracks)
+        {
+            if (!Regex.IsMatch(tr.Id, "^0x[0-9A-Fa-f]{2}$"))
+            {
+                problems.Add($"{who}: {kind} track id '{tr.Id}' is not like \"0x80\".");
+            }
+
+            if (!Regex.IsMatch(tr.Lang, "^[a-z]{3}$"))
+            {
+                problems.Add($"{who}: {kind} track language '{tr.Lang}' is not 3 letters.");
+            }
+        }
+    }
 }
 
 public sealed class SourceInfo
