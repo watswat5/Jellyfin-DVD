@@ -20,8 +20,8 @@ public static class Program
           dvdmenus-convert rip      <drive> <out.iso> [--resume] [--json]
           dvdmenus-convert compress <source> <out folder> [--codec av1|h264] [--crf n] [--preset n]
                                     [--grain auto|off|n] [--languages en,fr] [--jobs n] [--work dir]
-                                    [--keep-work] [--dry-run] [--ffmpeg path] [--json]
-          dvdmenus-convert verify   <out folder> [--source src] [--json]
+                                    [--keep-work] [--dry-run] [--ffmpeg path] [--titles vts01-pgc02,...] [--json]
+          dvdmenus-convert verify   <out folder> [--source src] [--ffmpeg path] [--json]
           dvdmenus-convert view     <out folder> [--source src] [--port n]
         """;
 

@@ -53,7 +53,7 @@ public class FfmpegCommandBuilderTests
             "-fflags", "+genpts", "-probesize", "64M", "-analyzeduration", "120M",
             "-f", "mpeg", "-i", "pipe:0", "-map", "0:i:0x1e0", "-map", "0:i:0x80",
             "-vf", "setdar=4/3",
-            "-c:v", "libx264", "-preset", "slow", "-crf", "19", "-tune", "film", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "slow", "-crf", "20", "-tune", "film", "-pix_fmt", "yuv420p",
             "-g", "240", "-c:a", "copy",
             "-max_muxing_queue_size", "4096", "-f", "matroska", "out.mkv"
         ], a);
@@ -62,7 +62,8 @@ public class FfmpegCommandBuilderTests
     [Theory]
     [InlineData(ContentType.Film, VideoStandard.Ntsc, "fieldmatch=order=auto:combmatch=full,yadif=deint=interlaced,decimate,setdar=16/9")]
     [InlineData(ContentType.Film, VideoStandard.Pal, "fieldmatch=order=auto:combmatch=full,yadif=deint=interlaced,setdar=16/9")]
-    [InlineData(ContentType.SoftTelecine, VideoStandard.Ntsc, "setdar=16/9")]
+    [InlineData(ContentType.SoftTelecine, VideoStandard.Ntsc, "fps=24000/1001,setdar=16/9")]
+    [InlineData(ContentType.SoftTelecine, VideoStandard.Pal, "setdar=16/9")]
     [InlineData(ContentType.Progressive, VideoStandard.Ntsc, "setdar=16/9")]
     [InlineData(ContentType.Interlaced, VideoStandard.Ntsc, "bwdif=mode=send_field:deint=all,setdar=16/9")]
     [InlineData(ContentType.Mixed, VideoStandard.Pal, "bwdif=mode=send_field:deint=all,setdar=16/9")]
@@ -76,17 +77,14 @@ public class FfmpegCommandBuilderTests
     }
 
     [Theory]
-    [InlineData(ContentType.SoftTelecine, true)]
-    [InlineData(ContentType.Film, false)]
-    [InlineData(ContentType.Progressive, false)]
-    public void FrameRateOnlyForSoftTelecine(ContentType c, bool expected)
+    [InlineData(ContentType.SoftTelecine)]
+    [InlineData(ContentType.Film)]
+    [InlineData(ContentType.Progressive)]
+    public void NeverTheRateOption(ContentType c)
     {
-        var a = Part(Title(c));
-        Assert.Equal(expected, a.Contains("-r"));
-        if (expected)
-        {
-            Assert.Equal("24000/1001", a[a.IndexOf("-r") + 1]);
-        }
+        // -r would move the first frame to time 0 and the video ahead of the audio; soft telecine
+        // gets the fps filter instead (see FilterChainPerContentType).
+        Assert.DoesNotContain("-r", Part(Title(c)));
     }
 
     [Theory]
