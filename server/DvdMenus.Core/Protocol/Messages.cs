@@ -371,6 +371,98 @@ public sealed class ItemSupport
     /// </summary>
     [JsonPropertyName("versions")]
     public IReadOnlyList<DiscVersion> Versions { get; init; } = [];
+
+    /// <summary>
+    /// Administrators only: whether the title's original disc image can be compressed from the
+    /// item page, and the job doing it. Null when there is nothing to offer (not an administrator,
+    /// no ISO, or a compressed copy exists already).
+    /// </summary>
+    [JsonPropertyName("compress")]
+    public CompressOffer? Compress { get; init; }
+}
+
+/// <summary>Compressing a title's ISO into a converted folder next to it.</summary>
+public sealed class CompressOffer
+{
+    /// <summary>The version that would be compressed (the original ISO).</summary>
+    [JsonPropertyName("itemId")]
+    public Guid ItemId { get; init; }
+
+    [JsonPropertyName("available")]
+    public bool Available { get; init; }
+
+    /// <summary>Why it is not available, in words.</summary>
+    [JsonPropertyName("reason")]
+    public string? Reason { get; init; }
+
+    /// <summary>Name of the folder that would be created next to the ISO.</summary>
+    [JsonPropertyName("folder")]
+    public string Folder { get; init; } = string.Empty;
+
+    /// <summary>The latest job for this ISO, if there is one.</summary>
+    [JsonPropertyName("job")]
+    public CompressJob? Job { get; init; }
+}
+
+/// <summary>A compression job (POST/GET DvdMenus/Compress).</summary>
+public sealed class CompressJob
+{
+    [JsonPropertyName("itemId")]
+    public Guid ItemId { get; init; }
+
+    [JsonPropertyName("name")]
+    public string Name { get; init; } = string.Empty;
+
+    /// <summary>"queued", "running", "done", "failed" or "cancelled".</summary>
+    [JsonPropertyName("state")]
+    public string State { get; init; } = string.Empty;
+
+    /// <summary>What it is doing now, in words.</summary>
+    [JsonPropertyName("stage")]
+    public string Stage { get; init; } = string.Empty;
+
+    /// <summary>Share of the encoding done, 0-1.</summary>
+    [JsonPropertyName("fraction")]
+    public double Fraction { get; init; }
+
+    [JsonPropertyName("secondsLeft")]
+    public double? SecondsLeft { get; init; }
+
+    [JsonPropertyName("elapsedSeconds")]
+    public double ElapsedSeconds { get; init; }
+
+    [JsonPropertyName("sourceBytes")]
+    public long SourceBytes { get; init; }
+
+    [JsonPropertyName("outputBytes")]
+    public long OutputBytes { get; init; }
+
+    /// <summary>The folder's name.</summary>
+    [JsonPropertyName("folder")]
+    public string Folder { get; init; } = string.Empty;
+
+    [JsonPropertyName("deleteOriginal")]
+    public bool DeleteOriginal { get; init; }
+
+    [JsonPropertyName("originalDeleted")]
+    public bool OriginalDeleted { get; init; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; init; }
+
+    [JsonPropertyName("warnings")]
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+}
+
+/// <summary>Body of POST DvdMenus/Compress.</summary>
+public sealed class CompressRequest
+{
+    [JsonPropertyName("itemId")]
+    public Guid ItemId { get; set; }
+
+    /// <summary>Delete the ISO once the compressed folder has been checked and is in place.</summary>
+    [JsonPropertyName("deleteOriginal")]
+    public bool DeleteOriginal { get; set; }
 }
 
 /// <summary>One copy of a disc, as the item page lists it.</summary>

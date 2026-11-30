@@ -1,8 +1,10 @@
 using System.Net;
+using System.Reflection;
 using DvdMenus.Core.Dvd;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -49,7 +51,9 @@ public static class ViewerHost
 
         builder.Services.AddSingleton(viewer);
         builder.Services.AddSingleton(sp => new DvdSessionManager(() => options, sp.GetRequiredService<ILoggerFactory>()));
-        builder.Services.AddControllers().AddApplicationPart(typeof(ViewerController).Assembly);
+        builder.Services.AddControllers()
+            .AddApplicationPart(typeof(ViewerController).Assembly)
+            .ConfigureApplicationPartManager(m => m.FeatureProviders.Add(new ViewerControllerProvider()));
 
         var app = builder.Build();
         app.MapControllers();
@@ -69,5 +73,12 @@ public static class ViewerHost
             }
         });
         return app;
+    }
+
+    /// <summary>Adds the (internal) viewer controller to the ones ASP.NET finds by itself.</summary>
+    private sealed class ViewerControllerProvider : ControllerFeatureProvider
+    {
+        protected override bool IsController(TypeInfo typeInfo) =>
+            typeInfo.AsType() == typeof(ViewerController) || base.IsController(typeInfo);
     }
 }

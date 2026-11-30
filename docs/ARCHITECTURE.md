@@ -129,10 +129,27 @@ checking that the signed-in user may see it, reading configuration, finding Jell
 registering the web script with the JavaScript Injector plugin when it is installed. Its `Library`
 folder adds:
 
+- `ConvertedFolderResolver`: adds a compressed folder (in a film or home-video library) as its
+  main film's file, `dvdmenus/<longest title>.mkv`, an ordinary video file. Left to itself
+  Jellyfin would take the folder for a `VIDEO_TS` rip and try to play its VOB files, which hold
+  only the menus once compressed, so apps without the plugin could not play it. `ConvertedFolders`
+  maps that file back to its folder, which is what the plugin opens.
 - `MergeIdenticalDiscsTask`: after each library scan, DVD items with the same disc id (the MD5 of
-  the IFO files, which compression keeps) become versions of one title, the original disc first.
-- `ConvertedFolderIgnoreRule`: keeps a compressed folder's `dvdmenus/` files out of the library.
+  the IFO files, which compression keeps) become versions of one title. A compressed copy is the
+  primary version, because apps without the plugin play the primary by default and Jellyfin
+  plays an ISO only as one raw stream (a few minutes from the start of the disc). The web client
+  follows Jellyfin's Version picker, so it plays the copy by default too.
+- `ConvertedFolderIgnoreRule`: keeps a compressed folder's `dvdmenus/` files, and folders still
+  being written, out of the library.
 - `DiscCatalog`: disc identities, cached by path and modification time.
+- `RemovedCopyRescan`: Jellyfin removes a title's other versions with its primary one, so when
+  one copy's file is deleted the other would drop out of the library until the next scan; when
+  a DVD item is removed while its files are still there, one more scan is queued.
+- `CompressionService`: the Compress button's jobs, run one at a time by the converter's
+  `CompressionQueue` (`server/DvdMenus.Convert/Service`) inside the server, with Jellyfin's
+  ffmpeg. The folder is written as `<name>.dvdmenus-partial` (which the ignore rule hides),
+  renamed once checked, and the library is scanned; deleting the ISO, if asked, comes after the
+  check. The plugin ships the converter's assembly for this.
 
 `DvdMenus.DevServer` is a stand-in with the same endpoints that opens discs by path. Tests run
 against it, and the web player can be developed against it without a Jellyfin install.
@@ -143,8 +160,9 @@ against it, and the web player can be developed against it without a Jellyfin in
 
 - `DvdMenuPlayer`: a full-screen player that speaks the protocol. It knows nothing about Jellyfin.
 - Jellyfin glue: watches for item pages, asks `Items/{id}` whether the item is a DVD, and adds
-  the disc button, the line saying which copy it plays (following Jellyfin's Version picker), and
-  the disc's own audio and subtitle tracks in place of Jellyfin's pickers on disc-only titles.
+  the disc button, the line saying which copy it plays (following Jellyfin's Version picker), the
+  disc's own audio and subtitle tracks in place of Jellyfin's pickers on disc-only titles, and,
+  for administrators, the Compress button with its progress.
 
 It is embedded in `DvdMenus.Core` and served from `DvdMenus/web/dvdmenus.js`, so there is nothing
 to copy into Jellyfin's web folder. The official Android and iOS apps display the web client, so

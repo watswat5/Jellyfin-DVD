@@ -26,6 +26,8 @@
 
   <ItemGroup>
     <ProjectReference Include="../DvdMenus.Core/DvdMenus.Core.csproj" />
+    <!-- The converter, for compressing from the item page (Library/CompressionService). -->
+    <ProjectReference Include="../DvdMenus.Convert/DvdMenus.Convert.csproj" />
   </ItemGroup>
 
 </Project>

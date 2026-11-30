@@ -85,9 +85,11 @@ public sealed class ViewerIndex
 /// <summary>
 /// The test viewer's API: the DVD Menus protocol (sessions on the folder given on the command
 /// line, or on --source), the compressed titles' HLS streams, a debug view of a session, the
-/// folder's titles, and the viewer page.
+/// folder's titles, and the viewer page. Internal, so a host that loads this assembly for other
+/// reasons (the Jellyfin plugin, for compressing) does not pick it up as one of its controllers;
+/// <see cref="ViewerHost"/> adds it explicitly.
 /// </summary>
-public sealed class ViewerController : DvdMenusControllerBase
+internal sealed class ViewerController : DvdMenusControllerBase
 {
     private readonly ViewerOptions _viewer;
 

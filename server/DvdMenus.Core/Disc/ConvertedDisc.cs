@@ -75,6 +75,43 @@ public sealed class ConvertedDisc
         File.Move(temp, path, overwrite: true);
     }
 
+    /// <summary>
+    /// The disc's main film: its longest title by size on the disc, as Jellyfin picks a DVD's
+    /// main title. Null for a disc without titles.
+    /// </summary>
+    public ConvertedTitle? MainTitle() =>
+        Titles.OrderByDescending(t => t.Cells.Sum(c => (long)c.LastSector - c.FirstSector + 1)).FirstOrDefault();
+
+    /// <summary>
+    /// The compressed file of <paramref name="folder"/>'s main film, or null when the folder is not
+    /// a readable converted folder or its main film was kept as MPEG-2 (no file of its own).
+    /// </summary>
+    public static string? MainTitleFile(string folder)
+    {
+        if (!IsConvertedFolder(folder))
+        {
+            return null;
+        }
+
+        ConvertedTitle? main;
+        try
+        {
+            main = Load(folder).MainTitle();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return null;
+        }
+
+        if (main is not { Mode: TitleModes.Compressed, File: { Length: > 0 } name })
+        {
+            return null;
+        }
+
+        string file = Path.Combine(folder, Path.GetDirectoryName(IndexFile)!, name);
+        return File.Exists(file) ? file : null;
+    }
+
     /// <summary>Internal consistency; returns the problems found, empty when valid.</summary>
     public IReadOnlyList<string> Validate()
     {

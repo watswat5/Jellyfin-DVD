@@ -18,6 +18,12 @@ public class PluginConfiguration : BasePluginConfiguration
     public string FfmpegPath { get; set; } = string.Empty;
 
     /// <summary>
+    /// Gets or sets extra options for compressing from the item page, as for
+    /// <c>dvdmenus-convert compress</c> (for example <c>--codec h264 --crf 22</c>). Empty: AV1 defaults.
+    /// </summary>
+    public string CompressOptions { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets a value indicating whether the web client script is registered with the
     /// "JavaScript Injector" plugin when that plugin is installed.
     /// </summary>

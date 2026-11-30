@@ -28,7 +28,7 @@ RUN apt-get update \
  && apt-get install --no-install-recommends --yes libdvdnav4 \
  && rm -rf /var/lib/apt/lists/*
 
-COPY --from=build /out/Jellyfin.Plugin.DvdMenus.dll /out/DvdMenus.Core.dll /opt/dvdmenus/plugin/
+COPY --from=build /out/Jellyfin.Plugin.DvdMenus.dll /out/DvdMenus.Core.dll /out/dvdmenus-convert.dll /opt/dvdmenus/plugin/
 # The plugin's own libdvdnav (native/build.sh), when it was built before the image: converted
 # (compressed) discs need its stream API, which Debian's older libdvdnav4 lacks in usable form.
 RUN mkdir -p /opt/dvdmenus/plugin/runtimes

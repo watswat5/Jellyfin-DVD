@@ -16,7 +16,8 @@ public sealed class ProgressReporter
 
     private readonly object _lock = new();
     private readonly bool _json;
-    private readonly TextWriter _out;
+    private readonly TextWriter? _out;
+    private readonly Action<ProgressEvent>? _listener;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly Dictionary<string, TimeSpan> _lastProgress = [];
     private readonly Dictionary<string, double> _titleSeconds = [];
@@ -29,6 +30,13 @@ public sealed class ProgressReporter
     {
         _json = json;
         _out = output ?? (json ? Console.Out : Console.Error);
+    }
+
+    /// <summary>Creates a reporter that hands every line to <paramref name="listener"/> and writes nothing.</summary>
+    public ProgressReporter(Action<ProgressEvent> listener)
+    {
+        ArgumentNullException.ThrowIfNull(listener);
+        _listener = listener;
     }
 
     /// <summary>Warnings reported so far.</summary>
@@ -130,6 +138,16 @@ public sealed class ProgressReporter
 
     private void Emit(string type, string text, Dictionary<string, object?> fields)
     {
+        if (_listener is not null)
+        {
+            lock (_lock)
+            {
+                _listener(new ProgressEvent(type, text, fields));
+            }
+
+            return;
+        }
+
         string line;
         if (_json)
         {
@@ -148,7 +166,7 @@ public sealed class ProgressReporter
 
         lock (_lock)
         {
-            _out.WriteLine(line);
+            _out!.WriteLine(line);
             _out.Flush();
         }
     }
@@ -159,3 +177,6 @@ public sealed class ProgressReporter
 
     private static string Time(TimeSpan t) => t.ToString(t.TotalHours >= 1 ? @"h\:mm\:ss" : @"m\:ss", CultureInfo.InvariantCulture);
 }
+
+/// <summary>One line of progress: its type ("stage", "progress", "warning", "info", "done"), text and fields.</summary>
+public sealed record ProgressEvent(string Type, string Text, IReadOnlyDictionary<string, object?> Fields);

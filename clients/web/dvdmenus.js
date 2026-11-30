@@ -80,6 +80,24 @@
             '.dvdm-tracks{display:none;margin:.2em .5em .4em;font-size:.9em;opacity:.85;line-height:1.5}',
             '.dvdm-disc-page .dvdm-tracks{display:block}',
             '.dvdm-tracks b{font-weight:600;margin-right:.4em}',
+            // Compressing from the item page (administrators).
+            '.dvdm-compress-open{font:inherit;color:inherit;background:none;border:1px solid rgba(255,255,255,.25);',
+            'border-radius:4px;padding:.15em .5em;cursor:pointer;display:inline-flex;align-items:center;gap:.25em}',
+            '.dvdm-compress-open .material-icons{font-size:1.1em}',
+            '.dvdm-compress{margin:0 0 1em;font-size:.9em;line-height:1.45}',
+            '.dvdm-compress-box{padding:.7em .9em;max-width:44em;box-sizing:border-box;',
+            'border:1px solid rgba(255,255,255,.18);border-radius:6px;background:rgba(255,255,255,.05)}',
+            '.dvdm-compress p{margin:.2em 0 .5em}',
+            '.dvdm-compress label{display:flex;gap:.5em;align-items:flex-start;margin:.4em 0 .6em;cursor:pointer}',
+            '.dvdm-compress input{margin-top:.25em}',
+            '.dvdm-compress-buttons{display:flex;gap:.5em;flex-wrap:wrap;margin-top:.4em}',
+            '.dvdm-compress-buttons button{font:inherit;color:inherit;border:1px solid rgba(255,255,255,.3);',
+            'border-radius:4px;padding:.3em .9em;cursor:pointer;background:rgba(255,255,255,.08)}',
+            '.dvdm-compress-buttons button.dvdm-primary{background:#00a4dc;border-color:#00a4dc;color:#fff}',
+            '.dvdm-compress-bar{height:6px;border-radius:3px;background:rgba(255,255,255,.15);overflow:hidden;margin:.5em 0}',
+            '.dvdm-compress-bar div{height:100%;background:#00a4dc;transition:width .5s}',
+            '.dvdm-compress-note{opacity:.75}',
+            '.dvdm-compress-warn{color:#f6b26b}',
             '.dvdm-root{position:fixed;inset:0;z-index:100000;background:#000;color:#fff;font-family:inherit;',
             'user-select:none;-webkit-user-select:none;touch-action:manipulation;outline:none;',
             '-webkit-tap-highlight-color:transparent}',
@@ -1086,6 +1104,7 @@
 
     var BUTTON_CLASS = 'dvdmBtnPlayMenus';
     var support = {}; // itemId -> Promise<boolean>
+    var refetched = {}; // itemId -> when its answer was last dropped because Jellyfin knew more
     var active = null;
 
     function apiClient() {
@@ -1187,13 +1206,17 @@
 
         // Jellyfin offers a copy the plugin's answer does not know (the library was scanned
         // since that answer was fetched): drop the answer and let the page be decorated afresh.
-        if (jfShown && Array.prototype.some.call(jf.options, function (option) {
+        // Once per half minute at most, in case Jellyfin keeps listing a copy that has gone.
+        var itemId = line.getAttribute('data-item');
+        if (jfShown && !(refetched[itemId] > Date.now() - 30000) && Array.prototype.some.call(jf.options, function (option) {
             return !d.versions.some(function (v) { return sameId(option.value, v.itemId); });
         })) {
-            var itemId = line.getAttribute('data-item');
+            refetched[itemId] = Date.now();
             delete support[itemId];
             if (d.button.parentNode) { d.button.remove(); }
             if (d.tracks) { d.tracks.remove(); }
+            var compress = line.closest('.itemDetailPage') && line.closest('.itemDetailPage').querySelector('.dvdm-compress');
+            if (compress) { compress.remove(); }
             line.remove();
             setTimeout(decoratePage, 0);
             return;
@@ -1244,13 +1267,186 @@
         });
     }
 
-    /** True when every version of the item is a disc image or folder, so Play has nothing better to offer. */
-    function isDiscOnly(itemId) {
+    // ------------------------------------------------------------ compressing (administrators)
+
+    function minutes(seconds) {
+        if (seconds == null) { return ''; }
+        if (seconds < 90) { return 'under 2 min'; }
+        var m = Math.round(seconds / 60);
+        return m < 90 ? m + ' min' : (m / 60).toFixed(1) + ' h';
+    }
+
+    /**
+     * The "Compress" button on the line and its panel: what compressing does, the option to delete
+     * the ISO afterwards, and then the job's progress, polled while it runs.
+     */
+    function compressControls(line, info) {
+        var offer = info.compress;
+        if (!offer) { return; }
+        var original = (info.versions || []).filter(function (v) { return sameId(v.itemId, offer.itemId); })[0] || {};
+        var panel = el('div', 'dvdm-compress');
+        panel.setAttribute('data-item', line.getAttribute('data-item'));
+        panel.style.display = 'none';
+        // Below the row of buttons (a non-wrapping flex row on wide screens), at the top of the
+        // details beside the poster; just below the row where the page has no such section.
+        var page = line.closest('.itemDetailPage');
+        var section = page && page.querySelector('.detailPagePrimaryContent .detailSection');
+        if (section) {
+            section.insertBefore(panel, section.firstChild);
+        } else {
+            var ribbon = line.closest('.detailRibbon') || line;
+            ribbon.parentNode.insertBefore(panel, ribbon.nextSibling);
+        }
+
+        var open = el('button', 'dvdm-compress-open');
+        open.type = 'button';
+        open.appendChild(el('span', 'material-icons', 'compress'));
+        open.appendChild(document.createTextNode('Compress'));
+        open.addEventListener('click', function () {
+            if (panel.style.display === 'none') { showOffer(); } else { panel.style.display = 'none'; }
+        });
+        line.appendChild(open);
+
+        var url = baseUrl() + '/Compress';
+        var timer = 0;
+
+        function button(text, primary, onClick) {
+            var b = el('button', primary ? 'dvdm-primary' : null, text);
+            b.type = 'button';
+            b.addEventListener('click', onClick);
+            return b;
+        }
+
+        function show(children) {
+            panel.textContent = '';
+            var box = el('div', 'dvdm-compress-box');
+            children.forEach(function (c) { if (c) { box.appendChild(c); } });
+            panel.appendChild(box);
+            panel.style.display = '';
+        }
+
+        function showOffer(error) {
+            var name = original.name ? original.name + '.iso' : 'the ISO';
+            var intro = el('p', null, 'Makes a compressed copy of this disc that plays the same, menus included. ' +
+                'Every title is re-encoded as AV1, usually to about a seventh of the size. It runs on the server and takes a while, ' +
+                'often longer than the disc plays. The copy goes in a folder named "' + offer.folder + '" next to the disc ' +
+                'and shows up as another version of this title.');
+            if (!offer.available) {
+                show([el('b', null, 'Compress this disc'), intro,
+                    el('p', 'dvdm-compress-warn', offer.reason || 'Not available.'),
+                    buttons([button('Close', false, function () { panel.style.display = 'none'; })])]);
+                return;
+            }
+            var label = el('label');
+            var box = el('input');
+            box.type = 'checkbox';
+            label.appendChild(box);
+            label.appendChild(el('span', null, 'Delete the original (' + name + (original.sizeBytes ? ', ' + formatSize(original.sizeBytes) : '') +
+                ') once the compressed copy has been checked. This cannot be undone.'));
+            show([el('b', null, 'Compress this disc'), intro, label,
+                error ? el('p', 'dvdm-compress-warn', error) : null,
+                buttons([
+                    button('Start', true, function () { start(box.checked); }),
+                    button('Cancel', false, function () { panel.style.display = 'none'; })
+                ])]);
+        }
+
+        function buttons(list) {
+            var row = el('div', 'dvdm-compress-buttons');
+            list.forEach(function (b) { row.appendChild(b); });
+            return row;
+        }
+
+        function start(deleteOriginal) {
+            fetch(url, {
+                method: 'POST',
+                headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+                body: JSON.stringify({ itemId: offer.itemId, deleteOriginal: deleteOriginal })
+            }).then(function (res) {
+                return res.json().catch(function () { return {}; }).then(function (body) {
+                    if (!res.ok) { throw new Error(body.detail || body.title || ('HTTP ' + res.status)); }
+                    showJob(body);
+                });
+            }).catch(function (e) { showOffer('Could not start: ' + e.message); });
+        }
+
+        function stop() {
+            fetch(url + '/' + offer.itemId, { method: 'DELETE', headers: authHeaders() }).then(poll).catch(function () {});
+        }
+
+        function dismiss() {
+            fetch(url + '/' + offer.itemId, { method: 'DELETE', headers: authHeaders() }).catch(function () {});
+            offer.job = null;
+            panel.style.display = 'none';
+            open.style.display = offer.available ? '' : 'none';
+        }
+
+        function poll() {
+            clearTimeout(timer);
+            if (!panel.isConnected) { return; }
+            fetch(url + '/' + offer.itemId, { headers: authHeaders() })
+                .then(function (res) { return res.ok ? res.json() : null; })
+                .then(function (job) { if (job) { showJob(job); } else { timer = setTimeout(poll, 10000); } })
+                .catch(function () { timer = setTimeout(poll, 10000); });
+        }
+
+        function showJob(job) {
+            offer.job = job;
+            var running = job.state === 'queued' || job.state === 'running';
+            open.style.display = 'none';
+            if (running) {
+                var bar = el('div', 'dvdm-compress-bar');
+                var fill = el('div');
+                fill.style.width = Math.round((job.fraction || 0) * 100) + '%';
+                bar.appendChild(fill);
+                var status = job.stage + (job.state === 'running' && job.stage === 'Encoding' ? ' \u00b7 ' + Math.round(job.fraction * 100) + '%' : '') +
+                    (job.secondsLeft != null ? ' \u00b7 about ' + minutes(job.secondsLeft) + ' left' : '');
+                show([el('b', null, 'Compressing this disc'), bar, el('div', null, status),
+                    el('p', 'dvdm-compress-note', 'It carries on when you leave this page.' +
+                        (job.deleteOriginal ? ' The original will be deleted once the copy has been checked.' : '')),
+                    buttons([button('Stop', false, stop)])]);
+                timer = setTimeout(poll, 3000);
+                return;
+            }
+            delete support[line.getAttribute('data-item')];
+            if (job.state === 'done') {
+                var saved = job.sourceBytes && job.outputBytes ? formatSize(job.sourceBytes) + ' \u2192 ' + formatSize(job.outputBytes) + '. ' : '';
+                show([el('b', null, 'Compressed'),
+                    el('p', null, saved + 'The copy is in "' + job.folder + '". ' +
+                        (job.originalDeleted ? 'The original ISO was deleted. ' : '') +
+                        'The library is being scanned; reload the page in a minute to see it.'),
+                    job.warnings && job.warnings.length ? el('p', 'dvdm-compress-note', job.warnings.length +
+                        (job.warnings.length === 1 ? ' note' : ' notes') + ' from the converter are in the server log.') : null,
+                    buttons([button('Dismiss', false, dismiss)])]);
+            } else if (job.state === 'cancelled') {
+                show([el('b', null, 'Compressing stopped'),
+                    el('p', null, 'Starting again picks up where it stopped. The original was not touched.'),
+                    buttons([button('Start again', true, function () { start(job.deleteOriginal); }), button('Dismiss', false, dismiss)])]);
+            } else {
+                show([el('b', null, 'Compressing failed'),
+                    el('p', 'dvdm-compress-warn', job.error || 'Unknown error.'),
+                    el('p', 'dvdm-compress-note', 'The original was not touched.'),
+                    buttons([button('Try again', true, function () { start(job.deleteOriginal); }), button('Dismiss', false, dismiss)])]);
+            }
+        }
+
+        if (offer.job) { showJob(offer.job); }
+    }
+
+    /**
+     * True when every version of the item is a disc (an image, a folder, or a compressed copy,
+     * which Jellyfin knows as its main film's file), so Play has nothing better to offer.
+     */
+    function isDiscOnly(itemId, info) {
         var client = apiClient();
+        var discs = info.versions || [];
         return client.getItem(client.getCurrentUserId(), itemId)
             .then(function (item) {
                 var sources = item.MediaSources && item.MediaSources.length ? item.MediaSources : [item];
-                return sources.every(function (s) { return s.VideoType === 'Iso' || s.VideoType === 'Dvd'; });
+                return sources.every(function (s) {
+                    return s.VideoType === 'Iso' || s.VideoType === 'Dvd'
+                        || discs.some(function (v) { return sameId(v.itemId, s.Id); });
+                });
             })
             .catch(function () { return false; });
     }
@@ -1283,6 +1479,8 @@
             if (oldLine) { oldLine.remove(); }
             var oldTracks = container.parentNode && container.parentNode.querySelector('.dvdm-tracks');
             if (oldTracks) { oldTracks.remove(); }
+            var oldCompress = container.closest('.itemDetailPage') && container.closest('.itemDetailPage').querySelector('.dvdm-compress');
+            if (oldCompress) { oldCompress.remove(); }
             container.classList.remove('dvdm-disc-only');
             var page = container.closest('.itemDetailPage');
             if (page) { page.classList.remove('dvdm-disc-page'); }
@@ -1310,8 +1508,9 @@
                 if (!info.playable || button.getAttribute('data-item') !== currentItemId()) { return; }
                 button.classList.remove('hide');
                 versionLine(container, itemId, info, button);
+                compressControls(container.parentNode.querySelector('.dvdm-version'), info);
                 injectStyles();
-                isDiscOnly(itemId).then(function (only) {
+                isDiscOnly(itemId, info).then(function (only) {
                     if (only && button.getAttribute('data-item') === currentItemId()) {
                         container.classList.add('dvdm-disc-only');
                         if (page) { page.classList.add('dvdm-disc-page'); }

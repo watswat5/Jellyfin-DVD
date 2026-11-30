@@ -2,7 +2,8 @@
 
 Status: **built, apart from the ripping page.** `dvdmenus-convert` (analyse, rip, compress,
 verify, view) works, the plugin plays compressed folders with their menus, and an original and its
-compressed copy show as one title. Not built yet: the DVD ripping page in Jellyfin's dashboard.
+compressed copy show as one title. An ISO in the library can be compressed from its item page.
+Not built yet: the DVD ripping page for physical discs in Jellyfin's dashboard.
 The code-level design is in [CONVERT-DESIGN.md](CONVERT-DESIGN.md). This page is kept as the
 plan it was written as; where it and the code differ, the code and the README are current.
 

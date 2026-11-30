@@ -35,6 +35,14 @@ play HLS and send HTTP requests can implement it:
 | Official iOS app | same script | should work, not yet tried on a device |
 | Android TV | fork of the official app speaking the same protocol | [planned](clients/androidtv/README.md) |
 
+**Apps without the plugin** (the Android TV app today, and other apps with their own player) still
+work, without menus:
+
+| What is in the library | What those apps play |
+| --- | --- |
+| Compressed copy (with or without the ISO) | The main film, in full, like any video file. The copy is the title's default version, so this is what they pick. |
+| ISO only | What Jellyfin itself does with an ISO: it reads the disc as one raw stream and stops after the few minutes it guessed from the start of the disc (2.7 minutes of Girl Happy). That is not the plugin, but it is a poor result: compress the disc to fix it. |
+
 More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Plans: [docs/ROADMAP.md](docs/ROADMAP.md)
 and [docs/CONTROLS-PLAN.md](docs/CONTROLS-PLAN.md).
 
@@ -116,6 +124,11 @@ The plugin uses its own copy of libdvdnav first and falls back to one installed 
 - **Audio and Subtitles** list the main film's tracks as the disc names them ("English (AC-3 2.0)",
   "French"). They are chosen in the player or in the disc's own menus, so Jellyfin's pickers for
   them are hidden on disc titles.
+- **Compress** (administrators, on an ISO that has no compressed copy yet) makes the compressed
+  copy described [below](#compressed-discs) on the server, in a folder named after the title next
+  to the ISO. It can delete the ISO afterwards, once the copy has been checked. The page shows the
+  progress, and the job carries on when the page is closed. See
+  [Compressing from the item page](#compressing-from-the-item-page).
 
 ## Compressed discs
 
@@ -144,6 +157,29 @@ Needs the .NET 10 SDK and an ffmpeg with libsvtav1 (AV1) or libx264 (H.264): `--
 every title on the disc, so it takes a while; it is done once per disc. Every command takes
 `--json` for machine-readable progress.
 
+### Compressing from the item page
+
+Administrators see a **Compress** button beside the disc line of an ISO. It runs the same
+`compress` on the server, one disc at a time:
+
+- The copy is written next to the ISO, in a folder named after the title ("Girl Happy (1965)"),
+  under a temporary name that the library ignores. It gets its real name only once it has passed
+  its check. Then the library is scanned and the copy joins the title as another version.
+- **Delete the original** (off by default) deletes the ISO after that check. Without it, both
+  copies stay and the Version picker chooses between them. The copy is the default, in the web
+  client too; pick the original there to play from the ISO.
+- The copy becomes the title's primary version (see the table above), so watched state and other
+  user data recorded on the ISO's item stay there and do not show on the title any more.
+- Stopping a job, or a server restart, keeps the encoded parts in Jellyfin's cache folder, so
+  starting again picks up where it stopped.
+- Jellyfin needs write access to the folder the ISO is in. The Docker setup here mounts the media
+  folder read-write for that; add `:ro` to the mount in `compose.yaml` if you would rather it could
+  not change anything. On Linux the new folder takes the owner of the folder it is in.
+- Encoding uses AV1 with the defaults above. The plugin setting `CompressOptions` takes any other
+  `compress` options, for example `--codec h264 --crf 22`.
+
+### By hand
+
 Put the output folder in a Jellyfin library, next to the ISO or instead of it, and scan the
 library. The converted folder's `dvdmenus/` subfolder holds the compressed files; the plugin keeps
 them out of the library so they do not show up as films of their own. Identical discs are matched
@@ -158,8 +194,10 @@ status depends on where you live. Backups that were decrypted when they were mad
 
 ## Settings
 
-Menu and audio language, maximum simultaneous sessions and an alternative ffmpeg live in the
-plugin's XML configuration file for now; there is no settings page yet.
+Menu and audio language, maximum simultaneous sessions, an alternative ffmpeg and the options
+for compressing from the item page (`CompressOptions`) live in the plugin's XML configuration file
+(`plugins/configurations/Jellyfin.Plugin.DvdMenus.xml` in Jellyfin's data folder) for now; there
+is no settings page yet.
 
 ### Controls
 
@@ -210,6 +248,11 @@ Chrome:
   that the disc's menu is back at the end.
 - One title for identical discs, the version picker, and the copy each title plays, checked in
   the real web client (`tools/jellyfin-versions-test.js`).
+- Compressing from the item page, deleting the ISO afterwards, and the copy then playing as the
+  title, in the same browser test (`--compress delete`) on a throwaway Jellyfin.
+- Apps without the plugin, simulated through Jellyfin's API with and without AV1 support: a
+  compressed copy plays the whole film, either as it is or transcoded to H.264, whether or not the
+  ISO is still there.
 
 ## Known limits
 
@@ -219,10 +262,12 @@ Chrome:
   or audio takes about a second.
 - **Sound is stereo.** 5.1 tracks are mixed down for now.
 - **Seeking is as fine as the disc's tables**, usually within half a second to a few seconds.
-- **Compressed folders**: Jellyfin's own media probe logs an error for them (it looks for the
-  title video the folder no longer has). Harmless: the title takes its details from the original
-  or from the online metadata. There is no ripping page in the dashboard yet; compress with the
-  command-line program.
+- **Compressed folders** are in the library as their main film's file (the longest title, for
+  example `dvdmenus/vts01-pgc01.mkv`), so Jellyfin and other apps show that file name as the
+  version's name. Only film and home-video libraries do this; in a TV library a compressed folder
+  is left to Jellyfin, which cannot play it without the plugin. On a TV disc the main film is the
+  longest title, which may be a single episode. Discs can be compressed from the item page, but
+  there is no page for ripping a physical disc in a drive yet; use `dvdmenus-convert rip`.
 - **Nothing is reported back to Jellyfin**: no resume point, no "watched" tick, no entry in the
   dashboard's active streams.
 - Video is always re-encoded on the CPU (H.264/AAC). DVD resolution makes that cheap, but it

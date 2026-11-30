@@ -44,11 +44,40 @@ Use `playable` to decide whether to offer "play with menus". `compressed` is tru
 made by `dvdmenus-convert` (its titles play from compressed files, see below). `versions` lists
 every copy of the disc the user can see, the primary one first: after each library scan the
 plugin makes DVD items with the same disc id (the MD5 of the IFO files, which a converted folder
-keeps byte for byte) versions of one title, as Jellyfin's "merge versions" does, with the
-original disc as the primary version. Open a session with the `itemId` of the copy to play.
+keeps byte for byte) versions of one title, as Jellyfin's "merge versions" does. A compressed
+copy is the primary version, since it is the one apps without the plugin can play (to Jellyfin a
+compressed copy's item is its main film's `.mkv` file); otherwise the original disc is. Open a session with the `itemId` of the
+copy to play.
 `audio` and `subtitles` name the tracks of the disc's main title (its longest) from the IFO
 files; the web client lists them on the item page in place of Jellyfin's own pickers, which only
 apply to Jellyfin's Play.
+
+For administrators the answer also has `compress` when the title has an ISO and no compressed
+copy yet (or a compression job of its own):
+`{ "itemId": "<the ISO's item>", "available": true, "reason": null, "folder": "Girl Happy (1965)", "job": null }`.
+`available` is false, with a `reason` in words, when the folder exists already or Jellyfin cannot
+write next to the ISO. `job` is the latest job for that ISO, as below.
+
+### Compressing (Jellyfin only, administrators)
+These need an administrator's sign-in (403 otherwise). They are not part of playback; the web
+client uses them for its Compress button.
+
+- `POST Compress` with `{ "itemId": "<the ISO's item>", "deleteOriginal": false }` starts
+  compressing the ISO into a converted folder next to it (or queues it behind another disc), and
+  returns the job. 409 with a `detail` when it cannot start (folder exists, not writable, already
+  running).
+- `GET Compress/{itemId}` returns the job:
+  ```json
+  { "itemId": "...", "name": "Girl Happy", "state": "running", "stage": "Encoding",
+    "fraction": 0.42, "secondsLeft": 1260, "elapsedSeconds": 900, "sourceBytes": 4413587456,
+    "outputBytes": 0, "folder": "Girl Happy (1965)", "deleteOriginal": true,
+    "originalDeleted": false, "error": null, "warnings": [] }
+  ```
+  `state` is `queued`, `running`, `done`, `failed` or `cancelled`. `fraction` is the share of
+  the encoding done; `secondsLeft` is an estimate, null until there is enough to go on.
+- `GET Compress` lists every job, waiting, running and recently finished.
+- `DELETE Compress/{itemId}` stops a waiting or running job (its encoded parts are kept, so
+  starting again resumes) or forgets a finished one.
 
 ### `POST Sessions`
 Body on Jellyfin: `{ "itemId": "<guid>" }`. (The dev server takes `{ "path": "/server/path.iso" }`.)

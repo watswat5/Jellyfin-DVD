@@ -1,6 +1,7 @@
 using Jellyfin.Data.Enums;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.DvdMenus.Library;
@@ -8,8 +9,11 @@ namespace Jellyfin.Plugin.DvdMenus.Library;
 /// <summary>
 /// After every library scan: DVD items that are the same disc (same disc id), such as an ISO and
 /// the compressed folder made from it, become versions of one title, as Jellyfin's own "merge
-/// versions" does. The original disc is the primary version, so the title keeps its place and
-/// metadata; the compressed copies hang off it.
+/// versions" does. A compressed copy that Jellyfin knows as a video file is the primary version:
+/// it is the one apps without the plugin play by default, and the only one they play properly
+/// (Jellyfin plays an ISO as one raw stream, a few minutes from the start of the disc). Otherwise
+/// the original disc is the primary. The web client follows Jellyfin's Version picker, so it plays
+/// the primary by default too; the original is one choice away.
 /// </summary>
 public sealed class MergeIdenticalDiscsTask : ILibraryPostScanTask
 {
@@ -30,7 +34,8 @@ public sealed class MergeIdenticalDiscsTask : ILibraryPostScanTask
         {
             IncludeItemTypes = [BaseItemKind.Movie, BaseItemKind.Video],
             Recursive = true,
-            IsVirtualItem = false
+            IsVirtualItem = false,
+            IncludeAlternateVersions = true // so a title merged earlier can change its primary version
         }).OfType<Video>().Where(DiscCatalog.IsDvd).ToList();
 
         var groups = new Dictionary<string, List<(Video Item, bool Compressed)>>(StringComparer.Ordinal);
@@ -52,6 +57,23 @@ public sealed class MergeIdenticalDiscsTask : ILibraryPostScanTask
             list.Add((items[i], identity.Compressed));
         }
 
+        // Links to copies that are gone (deleted from disk) are dropped.
+        foreach (var item in items.Where(i => i.LinkedAlternateVersions.Any(l => l.ItemId is Guid id && _libraryManager.GetItemById(id) is null)))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            item.LinkedAlternateVersions = item.LinkedAlternateVersions.Where(l => l.ItemId is Guid id && _libraryManager.GetItemById(id) is not null).ToArray();
+            await item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
+        }
+
+        // A copy whose primary version is gone (the ISO was deleted after compressing) stands alone.
+        foreach (var item in items.Where(i => i.PrimaryVersionId is Guid p && _libraryManager.GetItemById(p) is null))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            item.SetPrimaryVersionId(null);
+            await item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
+            _log.LogInformation("DVD menus: {Path} no longer has a primary version; it stands alone", item.Path);
+        }
+
         foreach (var group in groups.Values.Where(g => g.Count > 1))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -63,9 +85,11 @@ public sealed class MergeIdenticalDiscsTask : ILibraryPostScanTask
 
     private async Task MergeAsync(List<(Video Item, bool Compressed)> group, CancellationToken ct)
     {
-        // Original first, then by path, so the choice is stable from scan to scan.
+        // A copy every client can play first, then the original, then by path, so the choice is
+        // stable from scan to scan.
         var ordered = group
-            .OrderBy(v => v.Compressed)
+            .OrderBy(v => v.Item.VideoType == VideoType.VideoFile ? 0 : 1)
+            .ThenBy(v => v.Compressed)
             .ThenBy(v => v.Item.Path, StringComparer.Ordinal)
             .Select(v => v.Item)
             .ToList();

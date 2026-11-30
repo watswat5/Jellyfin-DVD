@@ -8,7 +8,10 @@
  *                                   [--expect-versions n] [--shots dir] [--chrome path]
  *
  * With --pick compressed the test also checks that a compressed title plays from its file
- * (state.media, second video playing). Needs Google Chrome and Node 22; no npm packages.
+ * (state.media, second video playing). With --compress keep|delete (an administrator, on an ISO
+ * with no compressed copy) it compresses the disc from the item page instead, deleting the ISO
+ * afterwards with "delete", and waits for the job to finish (--compress-minutes, default 30).
+ * Needs Google Chrome and Node 22; no npm packages.
  * Exit code 0 when everything passed.
  */
 'use strict';
@@ -157,6 +160,27 @@ async function main() {
             const pickers = await page.eval("[...document.querySelectorAll('.itemDetailPage:not(.hide) .selectAudioContainer, .itemDetailPage:not(.hide) .selectSubtitlesContainer')].filter(e => e.offsetParent).length");
             if (pickers) { throw new Error(`${pickers} of Jellyfin's audio/subtitle pickers are still shown on a disc-only title`); }
             log('ok    Jellyfin\'s audio and subtitle pickers are hidden');
+        }
+
+        if (args.compress) {
+            await page.eval("document.querySelector('.itemDetailPage:not(.hide) .dvdm-compress-open').click()");
+            await page.waitFor('the compress panel opens with its Start button',
+                "(() => { const p = document.querySelector('.itemDetailPage:not(.hide) .dvdm-compress'); return p && p.offsetParent && [...p.querySelectorAll('button')].some(b => b.textContent === 'Start'); })()");
+            await page.screenshot(shot('compress-offer'));
+            if (args.compress === 'delete') {
+                await page.eval("document.querySelector('.itemDetailPage:not(.hide) .dvdm-compress input[type=checkbox]').click()");
+            }
+            await page.eval("[...document.querySelectorAll('.itemDetailPage:not(.hide) .dvdm-compress button')].find(b => b.textContent === 'Start').click()");
+            await page.waitFor('the job runs and shows its progress',
+                "(() => { const p = document.querySelector('.itemDetailPage:not(.hide) .dvdm-compress'); return p && /Compressing this disc/.test(p.innerText) && p.querySelector('.dvdm-compress-bar'); })()");
+            const finished = await page.waitFor('the job finishes',
+                "(() => { const p = document.querySelector('.itemDetailPage:not(.hide) .dvdm-compress'); if (!p) { return false; } " +
+                "const t = p.innerText; return /Compressing this disc/.test(t) ? false : t; })()",
+                Number(args['compress-minutes'] || 30) * 60000);
+            await page.screenshot(shot('compress-finished'));
+            log(`info  panel: "${finished.replace(/\s+/g, ' ')}"`);
+            if (!/^Compressed/.test(finished)) { throw new Error('the job did not finish as compressed'); }
+            if (args.compress === 'delete' && !/original ISO was deleted/.test(finished)) { throw new Error('the panel does not say the original was deleted'); }
         }
 
         if (args.pick) {

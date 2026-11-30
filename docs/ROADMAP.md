@@ -60,9 +60,10 @@ client, which brings its on-screen controls, resume and watched state, and remot
 - [x] The plugin plays compressed folders with their menus.
 - [x] An original and its compressed copy are one title with a version picker; the item page says
       which copy plays and lists the disc's tracks.
+- [x] Compress an ISO from its item page (administrators), optionally deleting the ISO once the
+      copy has been checked; progress on the page, one disc at a time, resumable.
 - [ ] A DVD ripping page: insert a physical disc and choose Original (an exact ISO) or Compressed
-      (about a fifth of the size, AV1 or H.264, original menus, correctly labelled tracks).
-      Existing ISOs can be compressed the same way ([plan](CONVERT-PLAN.md)).
+      (AV1 or H.264, original menus, correctly labelled tracks) ([plan](CONVERT-PLAN.md)).
 
 ## Later, maybe
 

@@ -50,6 +50,50 @@ public class ConvertedDiscTests : IDisposable
     }
 
     [Fact]
+    public void MainTitleFileIsTheLongestTitlesFile()
+    {
+        var disc = Good();
+        disc.Titles.Add(new ConvertedTitle
+        {
+            Vts = 3,
+            Pgc = 1,
+            File = "film.mkv",
+            Cells = [new ConvertedCell { Cell = 1, FirstSector = 0, LastSector = 999 }],
+        });
+        disc.Save(_dir);
+        Assert.Null(ConvertedDisc.MainTitleFile(_dir)); // its file is missing
+
+        string film = Path.Combine(_dir, "dvdmenus", "film.mkv");
+        File.WriteAllBytes(film, [1]);
+        Assert.Equal(film, ConvertedDisc.MainTitleFile(_dir));
+    }
+
+    [Fact]
+    public void MainTitleKeptAsMpeg2HasNoFile()
+    {
+        var disc = Good();
+        disc.Titles.Add(new ConvertedTitle
+        {
+            Vts = 3,
+            Pgc = 1,
+            Mode = TitleModes.Original,
+            Cells = [new ConvertedCell { Cell = 1, FirstSector = 0, LastSector = 999 }],
+        });
+        disc.Save(_dir);
+        File.WriteAllBytes(Path.Combine(_dir, "dvdmenus", "t1.mkv"), [1]);
+        Assert.Null(ConvertedDisc.MainTitleFile(_dir));
+    }
+
+    [Fact]
+    public void MainTitleFileOfAFolderThatIsNotConverted()
+    {
+        Assert.Null(ConvertedDisc.MainTitleFile(_dir));
+        Directory.CreateDirectory(Path.Combine(_dir, "dvdmenus"));
+        File.WriteAllText(Path.Combine(_dir, ConvertedDisc.IndexFile), "{ not json");
+        Assert.Null(ConvertedDisc.MainTitleFile(_dir));
+    }
+
+    [Fact]
     public void GoodDiscIsValid() => Assert.Empty(Good().Validate());
 
     [Fact]

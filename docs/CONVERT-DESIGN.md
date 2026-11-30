@@ -1,8 +1,9 @@
 # Design: the disc compressor (standalone program)
 
 Status: **built** as described here, including playback in the plugin (see
-[ARCHITECTURE.md](ARCHITECTURE.md), "Compressed discs"); the Jellyfin ripping page is not built
-yet. This is the code-level companion to [CONVERT-PLAN.md](CONVERT-PLAN.md), which explains the
+[ARCHITECTURE.md](ARCHITECTURE.md), "Compressed discs") and compressing from the item page,
+which runs `compress` inside the server through `Service/CompressionQueue`; the Jellyfin ripping
+page is not built yet. This is the code-level companion to [CONVERT-PLAN.md](CONVERT-PLAN.md), which explains the
 idea and the user-facing feature. Written before the code; where details differ, the code wins.
 
 The compressor is a **standalone command-line program**. It produces the converted folder

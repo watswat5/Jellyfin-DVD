@@ -24,7 +24,7 @@ fi
 dotnet publish "$root/server/Jellyfin.Plugin.DvdMenus" -c Release -o "$stage/publish" --nologo -v q
 mkdir -p "$out"
 rm -f "$out/jellyfin-dvd-menus_${version}.zip"
-files=(Jellyfin.Plugin.DvdMenus.dll DvdMenus.Core.dll)
+files=(Jellyfin.Plugin.DvdMenus.dll DvdMenus.Core.dll dvdmenus-convert.dll)
 [ -d "$stage/publish/runtimes" ] && files+=(runtimes)
 (cd "$stage/publish" && zip -q -r "$out/jellyfin-dvd-menus_${version}.zip" "${files[@]}")
 echo "Wrote $out/jellyfin-dvd-menus_${version}.zip"

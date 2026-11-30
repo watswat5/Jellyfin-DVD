@@ -16,4 +16,6 @@ services:
     volumes:
       - ${CONFIG_DIR:-./data/config}:/config
       - ${CACHE_DIR:-./data/cache}:/cache
-      - ${MEDIA_DIR:?Set MEDIA_DIR in .env to the folder that holds your films and DVD images}:/media:ro
+      # Read-write so discs can be compressed from the item page (the copy is written next to the
+      # ISO). Add :ro at the end to keep Jellyfin from changing anything in the media folder.
+      - ${MEDIA_DIR:?Set MEDIA_DIR in .env to the folder that holds your films and DVD images}:/media

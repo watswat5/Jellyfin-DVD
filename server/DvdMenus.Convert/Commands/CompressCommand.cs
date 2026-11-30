@@ -20,33 +20,40 @@ public static class CompressCommand
     public const string JellyfinFfmpeg = "/usr/lib/jellyfin-ffmpeg/ffmpeg";
 
     /// <summary>Runs the command; returns a <see cref="Program"/> exit code.</summary>
-    public static async Task<int> RunAsync(CommandLine options, CancellationToken ct)
+    public static Task<int> RunAsync(CommandLine options, CancellationToken ct) => RunAsync(options, null, null, ct);
+
+    /// <summary>
+    /// Runs the command with progress going to <paramref name="report"/> and error messages to
+    /// <paramref name="errors"/> (by default the console); returns a <see cref="Program"/> exit code.
+    /// </summary>
+    public static async Task<int> RunAsync(CommandLine options, ProgressReporter? report, TextWriter? errors, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(options);
+        errors ??= Console.Error;
         string source = options.Require(0, "<source>");
         string outDir = Path.GetFullPath(options.Require(1, "<out folder>"));
         bool json = options.Flag("json");
         bool dryRun = options.Flag("dry-run");
         var settings = ParseSettings(options);
-        var report = new ProgressReporter(json);
+        report ??= new ProgressReporter(json);
         var clock = Stopwatch.StartNew();
 
         if (!dryRun && (Directory.Exists(outDir) || File.Exists(outDir)))
         {
-            Console.Error.WriteLine($"dvdmenus-convert: {outDir} exists already; remove it or choose another folder");
+            errors.WriteLine($"dvdmenus-convert: {outDir} exists already; remove it or choose another folder");
             return Program.ExitUsage;
         }
 
         string? ffmpegVersion = await FfmpegProcess.VersionAsync(settings.FfmpegPath, ct).ConfigureAwait(false);
         if (ffmpegVersion is null && !dryRun)
         {
-            Console.Error.WriteLine($"dvdmenus-convert: ffmpeg not found or not runnable ({settings.FfmpegPath}); give --ffmpeg <path>");
+            errors.WriteLine($"dvdmenus-convert: ffmpeg not found or not runnable ({settings.FfmpegPath}); give --ffmpeg <path>");
             return Program.ExitUsage;
         }
 
         if (ffmpegVersion is not null && await MissingEncoderAsync(settings, ct).ConfigureAwait(false) is { } missing)
         {
-            Console.Error.WriteLine($"dvdmenus-convert: {settings.FfmpegPath} has no {missing} encoder (jellyfin-ffmpeg has it)");
+            errors.WriteLine($"dvdmenus-convert: {settings.FfmpegPath} has no {missing} encoder (jellyfin-ffmpeg has it)");
             return Program.ExitUsage;
         }
 
@@ -59,7 +66,7 @@ public static class CompressCommand
         }
         catch (DiscOpenException ex)
         {
-            Console.Error.WriteLine($"dvdmenus-convert: {ex.Message}");
+            errors.WriteLine($"dvdmenus-convert: {ex.Message}");
             return Program.ExitSourceUnreadable;
         }
 
@@ -76,23 +83,23 @@ public static class CompressCommand
             }
             catch (OperationCanceledException)
             {
-                Console.Error.WriteLine($"dvdmenus-convert: cancelled; the work folder {workDir} is kept, rerun the same command to resume");
+                errors.WriteLine($"dvdmenus-convert: cancelled; the work folder {workDir} is kept, rerun the same command to resume");
                 return Program.ExitEncodeFailed;
             }
             catch (DiscOpenException ex)
             {
-                Console.Error.WriteLine($"dvdmenus-convert: {ex.Message}");
+                errors.WriteLine($"dvdmenus-convert: {ex.Message}");
                 return Program.ExitSourceUnreadable;
             }
             catch (FfmpegException ex)
             {
-                Console.Error.WriteLine($"dvdmenus-convert: {ex.Message}");
-                Console.Error.WriteLine($"dvdmenus-convert: the work folder {workDir} is kept; rerun to resume");
+                errors.WriteLine($"dvdmenus-convert: {ex.Message}");
+                errors.WriteLine($"dvdmenus-convert: the work folder {workDir} is kept; rerun to resume");
                 return Program.ExitEncodeFailed;
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
             {
-                Console.Error.WriteLine($"dvdmenus-convert: {ex.Message}");
+                errors.WriteLine($"dvdmenus-convert: {ex.Message}");
                 return Program.ExitEncodeFailed;
             }
         }

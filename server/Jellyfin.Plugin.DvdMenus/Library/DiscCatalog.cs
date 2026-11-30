@@ -13,7 +13,10 @@ public sealed class DiscCatalog
 {
     private readonly ConcurrentDictionary<string, (DateTime Stamp, DiscIdentity Identity)> _cache = new(StringComparer.Ordinal);
 
-    /// <summary>True for a DVD image or a DVD folder (converted or not); Blu-ray images are not.</summary>
+    /// <summary>
+    /// True for a DVD image, a DVD folder, or a converted folder (which Jellyfin knows by its main
+    /// film's file); Blu-ray images are not.
+    /// </summary>
     public static bool IsDvd(BaseItem item)
     {
         if (item is not Video video || string.IsNullOrEmpty(video.Path))
@@ -22,11 +25,13 @@ public sealed class DiscCatalog
         }
 
         return video.VideoType == VideoType.Dvd
-            || (video.VideoType == VideoType.Iso && video.IsoType != IsoType.BluRay);
+            || (video.VideoType == VideoType.Iso && video.IsoType != IsoType.BluRay)
+            || (video.VideoType == VideoType.VideoFile && ConvertedFolders.FolderOf(video.Path) is not null);
     }
 
     /// <summary>The path a DVD session opens for this item.</summary>
-    public static string DiscPath(BaseItem item) => DiscIdentity.NormalisePath(item.Path);
+    public static string DiscPath(BaseItem item) =>
+        ConvertedFolders.FolderOf(item.Path) ?? DiscIdentity.NormalisePath(item.Path);
 
     /// <summary>The identity of the item's disc; read from disk when the disc changed since last time.</summary>
     public DiscIdentity Identify(BaseItem item)

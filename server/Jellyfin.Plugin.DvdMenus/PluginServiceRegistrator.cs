@@ -36,6 +36,9 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         });
 
         serviceCollection.AddSingleton<Library.DiscCatalog>();
+        serviceCollection.AddSingleton<Library.CompressionService>();
+        serviceCollection.AddHostedService(sp => sp.GetRequiredService<Library.CompressionService>());
+        serviceCollection.AddHostedService<Library.RemovedCopyRescan>();
         serviceCollection.AddHostedService<WebClientRegistration>();
     }
 }

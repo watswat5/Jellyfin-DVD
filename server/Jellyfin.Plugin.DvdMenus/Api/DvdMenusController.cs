@@ -21,6 +21,7 @@ public class DvdMenusController : DvdMenusControllerBase
     private readonly ILibraryManager _libraryManager;
     private readonly IUserManager _userManager;
     private readonly DiscCatalog _catalog;
+    private readonly CompressionService _compression;
     private readonly ILogger<DvdMenusController> _log;
 
     public DvdMenusController(
@@ -28,9 +29,11 @@ public class DvdMenusController : DvdMenusControllerBase
         ILibraryManager libraryManager,
         IUserManager userManager,
         DiscCatalog catalog,
+        CompressionService compression,
         ILogger<DvdMenusController> log)
         : base(sessions)
     {
+        _compression = compression;
         _libraryManager = libraryManager;
         _userManager = userManager;
         _catalog = catalog;
@@ -51,15 +54,55 @@ public class DvdMenusController : DvdMenusControllerBase
             return new ItemSupport { ItemId = itemId };
         }
 
-        var versions = Versions((Video)item).Select(Describe).ToList();
+        var videos = Versions((Video)item).ToList();
+        var versions = videos.Select(Describe).ToList();
         return new ItemSupport
         {
             ItemId = itemId,
             Playable = true,
             Compressed = versions.FirstOrDefault(v => v.ItemId == item.Id)?.Compressed ?? _catalog.Identify(item).Compressed,
-            Versions = versions
+            Versions = versions,
+            Compress = IsAdministrator ? _compression.Offer(videos.Zip(versions, (v, d) => (v, d.Compressed)).ToList()) : null
         };
     }
+
+    /// <summary>Compresses a title's ISO into a converted folder next to it (administrators).</summary>
+    [HttpPost("Compress")]
+    [Authorize(Policy = "RequiresElevation")]
+    public ActionResult<CompressJob> StartCompression([FromBody] CompressRequest request)
+    {
+        if (FindItem(request.ItemId) is not Video item || !DiscCatalog.IsDvd(item))
+        {
+            return NotFound("Item not found.");
+        }
+
+        try
+        {
+            return _compression.Start(item, request.DeleteOriginal);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Problem(ex.Message, statusCode: StatusCodes.Status409Conflict);
+        }
+    }
+
+    /// <summary>All compression jobs: waiting, running and recently finished.</summary>
+    [HttpGet("Compress")]
+    [Authorize(Policy = "RequiresElevation")]
+    public ActionResult<IReadOnlyList<CompressJob>> GetCompressions() => Ok(_compression.Jobs);
+
+    [HttpGet("Compress/{itemId}")]
+    [Authorize(Policy = "RequiresElevation")]
+    public ActionResult<CompressJob> GetCompression([FromRoute] Guid itemId) =>
+        _compression.Get(itemId) is { } job ? job : NotFound();
+
+    /// <summary>Stops a waiting or running job (its work is kept for a later resume), or forgets a finished one.</summary>
+    [HttpDelete("Compress/{itemId}")]
+    [Authorize(Policy = "RequiresElevation")]
+    public ActionResult StopCompression([FromRoute] Guid itemId) =>
+        _compression.Cancel(itemId) ? NoContent() : NotFound();
+
+    private bool IsAdministrator => User.IsInRole("Administrator");
 
     [HttpPost("Sessions")]
     [Authorize]
